@@ -16,6 +16,7 @@ import {
   updateSettings,
   widensScope,
   type DecoyConfig,
+  type EntryBookmark,
   type EntryInput,
   type StoredVault,
   type VaultData,
@@ -221,11 +222,12 @@ export default function App() {
     return enqueue((current) => commit(current, change(current.data)))
   }
 
-  async function openEntry(entry: VaultEntry) {
+  /** Opens the entry's main URL, or one of its bookmarks (covered by the entry, so cleaned the same). */
+  async function openEntry(entry: VaultEntry, bookmark?: EntryBookmark) {
     if (!session) return
     // Only bookkeeping: failing to record it must not keep the site from opening.
     await update((data) => recordOpen(data, entry.id, Date.now())).catch(console.error)
-    await openUrl(entry.url)
+    await openUrl(bookmark?.url ?? entry.url)
     window.close()
   }
 
@@ -388,6 +390,13 @@ export default function App() {
             if (stored.paused) return setView({name: 'vault'})
             await protect([stored])
             setView(wantsSaveCheck(widensScope(view.editing, stored), savedSession.data) ? {name: 'vault', notice: 'saveCheck'} : {name: 'vault'})
+          }}
+          onSaveInto={async (saved) => {
+            // What it protects is unchanged, so nothing new to clean or announce, and
+            // no browser bookmarks are deleted behind the user's back. A new main URL
+            // on another host may have an icon cached that the old one lacked.
+            const entry = await withIcon(saved)
+            if (await update((data) => replaceEntry(data, entry))) setView({name: 'vault'})
           }}
           onDelete={async (entry) => {
             await update((data) => removeEntry(data, entry.id))

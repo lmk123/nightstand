@@ -109,7 +109,7 @@ describe.skipIf(!hasChrome)('extra hosts (Chrome)', () => {
     await p.waitForFunction(() => !document.body.textContent?.includes('请马上检查一下地址栏'))
 
     // Opted out: the next save that protects something new goes without it.
-    await addEntry(p, 'example.info/two', 'exact')
+    await addEntry(p, 'example.biz/two', 'exact')
     expect(await hasText(p, '请马上检查一下地址栏')).toBe(false)
 
     // The second switch under "保存网址" brings it back.
@@ -117,7 +117,7 @@ describe.skipIf(!hasChrome)('extra hosts (Chrome)', () => {
     expect(await switchOn(p, '保存后提醒')).toBe(false)
     await setSwitch(p, '保存后提醒', true)
     await p.click('button[aria-label="返回"]')
-    await addEntry(p, 'example.info/three', 'exact')
+    await addEntry(p, 'example.biz/three', 'exact')
     await waitText(p, '请马上检查一下地址栏')
     await p.close()
   })

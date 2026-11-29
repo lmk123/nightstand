@@ -1,6 +1,7 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord} from './guards.ts'
-import {entryKey, entrySiteHosts, type VaultData, type VaultEntry} from './model.ts'
+import {bookmarkFits, entryKey, entrySiteHosts, type EntryBookmark, type VaultData, type VaultEntry} from './model.ts'
+import {normalizeExactUrl} from './url.ts'
 import {migrateStoredVault, type StoredVault} from './storage-format.ts'
 import {openVault, unlockWithPassphrase, unlockWithRecoveryCode} from './crypto/envelope.ts'
 import {looksLikeRecoveryCode} from './crypto/recovery-code.ts'
@@ -94,10 +95,31 @@ function unionHosts(existing: VaultEntry, incoming: VaultEntry): string[] {
 }
 
 /**
+ * Both copies' bookmarks, current ones first, once per address, that `merged`
+ * (the entry as merged) still covers and doesn't open itself.
+ */
+function unionBookmarks(merged: VaultEntry, existing: VaultEntry, incoming: VaultEntry): EntryBookmark[] {
+  const seen = new Set([normalizeExactUrl(merged.url)])
+  const out: EntryBookmark[] = []
+  const ids = new Set<string>()
+  for (const b of [...existing.bookmarks, ...incoming.bookmarks]) {
+    const key = normalizeExactUrl(b.url)
+    if (key === null || seen.has(key) || !bookmarkFits(merged, b.url)) continue
+    seen.add(key)
+    // Two copies' bookmarks may share an id only if they are the same bookmark (same address, seen above).
+    const id = ids.has(b.id) ? crypto.randomUUID() : b.id
+    ids.add(id)
+    out.push({...b, id})
+  }
+  return out
+}
+
+/**
  * Merges imported entries into the current ones. Duplicates are matched by
  * `entryKey` (match mode + normalized host or URL); the more recent of the
  * two wins, keeping the current entry's id and the higher open count. Extra
- * hosts are the union of both, so an older copy can still add hosts.
+ * hosts and bookmarks are the union of both, so an older copy can still add
+ * hosts or bookmarks (a bookmark deleted on one side comes back).
  * An entry stays paused only if both copies are. Imported entries that are
  * new are appended in their original order (paused ones stay paused).
  */
@@ -148,10 +170,16 @@ export function mergeEntries(
       const icon = entry.icon ?? existing.icon
       if (icon !== undefined) entries[existingIndex].icon = icon
       if (!paused) delete entries[existingIndex].paused
+      entries[existingIndex].bookmarks = unionBookmarks(entries[existingIndex], existing, entry)
       changedAt.add(existingIndex)
       updated++
-    } else if (extraHosts.length > existing.extraHosts.length || (existing.paused === true) !== paused) {
+    } else if (
+      extraHosts.length > existing.extraHosts.length ||
+      (existing.paused === true) !== paused ||
+      unionBookmarks({...existing, extraHosts}, existing, entry).length > existing.bookmarks.length
+    ) {
       entries[existingIndex] = {...existing, extraHosts}
+      entries[existingIndex].bookmarks = unionBookmarks(entries[existingIndex], existing, entry)
       if (!paused) delete entries[existingIndex].paused
       changedAt.add(existingIndex)
       updated++

@@ -9,6 +9,7 @@ export type CoreErrorCode =
   | 'unsupported-version'
   | 'decrypt-failed'
   | 'backup-invalid'
+  | 'bookmark-out-of-scope'
 
 export class CoreError extends Error {
   readonly code: CoreErrorCode

@@ -746,5 +746,80 @@
   },
   "faqSecretWarn": {
     "message": "正因為哪裡都沒有儲存，忘了密語誰也找不回來，只能用復原碼打開。密語和復原碼都遺失的話，清單就再也打不開了。"
+  },
+  "saveIntoHint": {
+    "message": "這個網址已在「$TITLE$」的範圍內。",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example"
+      }
+    }
+  },
+  "fieldSaveInto": {
+    "message": "儲存到"
+  },
+  "fieldSaveAs": {
+    "message": "儲存方式"
+  },
+  "saveAsMain": {
+    "message": "取代主網址（開啟這個連結時直接到這一頁）"
+  },
+  "saveAsBookmark": {
+    "message": "另存為書籤"
+  },
+  "fieldBookmarks": {
+    "message": "書籤（$COUNT$）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "fieldBookmarksHint": {
+    "message": "書籤用「新增目前頁面」或「手動新增」儲存，這裡可以改名或刪除。"
+  },
+  "deleteBookmark": {
+    "message": "刪除書籤"
+  },
+  "entryBookmarks": {
+    "message": "書籤：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errBookmarkScope": {
+    "message": "有 $COUNT$ 個書籤不在這個連結的範圍內，開啟它們時不會清除記錄。請先刪除它們，或改回原來的網址。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errExtraHostOwn": {
+    "message": "$HOST$ 就是這個連結自己的網域，已經包含在內，不用再加。要儲存某個網頁，請用「新增目前頁面」或「手動新增」。",
+    "placeholders": {
+      "host": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "bmImportedBookmarks": {
+    "message": "其中 $COUNT$ 筆儲存為現有連結的書籤。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "saveAsNew": {
+    "message": "單獨建立一個連結（可以單獨暫停）"
   }
 }

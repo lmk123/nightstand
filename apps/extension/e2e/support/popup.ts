@@ -98,7 +98,10 @@ export async function onboard(page: Page, passphrase: string): Promise<string> {
   return code
 }
 
-/** Adds an entry through the form; `notice: false` when the save notice was turned off. */
+/**
+ * Adds a new entry through the form, as a separate entry even where one
+ * already covers the URL; `notice: false` when the save notice was turned off.
+ */
 export async function addEntry(
   page: Page,
   url: string,
@@ -107,9 +110,13 @@ export async function addEntry(
 ): Promise<void> {
   await clickText(page, '手动添加')
   await page.type('#url', url)
+  // Covered by an entry: the "save as" cards (main URL, bookmark, separate link) come first.
+  const covered = await hasText(page, '单独建一个链接')
+  if (covered) await (await page.$$('[data-slot=radio-group-item]'))[2]!.click()
   if (mode === 'exact') {
+    await page.waitForFunction((n) => document.querySelectorAll('[data-slot=radio-group-item]').length > n, {}, covered ? 4 : 1)
     const radios = await page.$$('[data-slot=radio-group-item]')
-    await radios[1]?.click()
+    await radios[covered ? 4 : 1]?.click()
   }
   await clickText(page, '保存')
   if (notice) await clickText(page, '确认保存')

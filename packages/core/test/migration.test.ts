@@ -11,13 +11,14 @@ import fixture from './fixtures/v1.json' with {type: 'json'}
 
 // The v1 payload as the current build reads it: v2 gave every entry
 // `extraHosts`, v3 dropped `note` and `tags`, v4 added an optional `icon`
-// (absent here), and the retired `openMode` setting is dropped.
+// (absent here), v5 gave every entry `bookmarks`, and the retired `openMode`
+// setting is dropped.
 const expected = {
   ...fixture.expected,
-  version: 4,
+  version: 5,
   settings: {},
   entries: fixture.expected.entries.map((e) => {
-    const out: Record<string, unknown> = {...e, extraHosts: []}
+    const out: Record<string, unknown> = {...e, extraHosts: [], bookmarks: []}
     delete out.note
     delete out.tags
     return out

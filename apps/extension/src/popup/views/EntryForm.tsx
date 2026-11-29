@@ -1,13 +1,20 @@
 import {useState} from 'react'
-import {ChevronDown, ChevronUp, EyeOff, RefreshCw, Trash2} from 'lucide-react'
+import {ChevronDown, ChevronUp, EyeOff, RefreshCw, Trash2, X} from 'lucide-react'
 import {cn} from 'cn'
 import {
+  addBookmark,
+  bookmarksOutOfScope,
+  bookmarkTargets,
   createEntry,
   editEntry,
   findDuplicate,
+  hostOf,
   isCoreError,
   isUntitled,
+  moveEntryUrl,
   parseExtraHosts,
+  parseUserUrl,
+  type EntryBookmark,
   type EntryInput,
   type MatchMode,
   type Prefs,
@@ -18,6 +25,7 @@ import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
+import {NativeSelect, NativeSelectOption} from '@/components/ui/native-select'
 import {Textarea} from '@/components/ui/textarea'
 import {findBookmarksFor} from '@/platform/bookmarks'
 import {countHistoryFor} from '@/platform/history'
@@ -30,9 +38,19 @@ import {buttonClass, fieldClass, mainButtonClass, outlineButtonClass} from '../c
 import {HelpLink} from '../help'
 import {entryTitle} from '../title'
 
+/** A new entry created now (kept out of the component, which the React compiler checks for purity). */
+function newEntry(input: EntryInput): VaultEntry {
+  return createEntry(input, Date.now())
+}
+
 /**
  * Short add/edit form. Unsaved changes are simply dropped when the popup
  * closes — drafts are never persisted (that would put plaintext on disk).
+ *
+ * Adding is the one way to save a page: a URL an entry already covers is
+ * saved into that entry (its new main URL, or a bookmark) by default, or, if
+ * the user picks it, as a separate entry that can be paused on its own (two
+ * accounts of one site). Editing only renames or deletes bookmarks.
  *
  * Saving wipes the entry's existing history and deletes its bookmarks right
  * away, so unless the user opted out, "save" first shows a notice with what
@@ -44,6 +62,7 @@ export function EntryForm({
   prefill,
   skipNotice,
   onSave,
+  onSaveInto,
   onDelete,
   onCancel
 }: {
@@ -54,6 +73,8 @@ export function EntryForm({
   skipNotice: boolean
   /** `skipNoticeFromNow`: the user just ticked "don't show again". */
   onSave: (entry: VaultEntry, isNew: boolean, skipNoticeFromNow: boolean) => Promise<void>
+  /** An existing entry with a new main URL or bookmark: what it protects is unchanged. */
+  onSaveInto: (entry: VaultEntry) => Promise<void>
   onDelete: (entry: VaultEntry) => Promise<void>
   onCancel: () => void
 }) {
@@ -64,6 +85,12 @@ export function EntryForm({
   const [extraHosts, setExtraHosts] = useState((initial?.extraHosts ?? []).join('\n'))
   const [extraOpen, setExtraOpen] = useState(false)
   const [extraError, setExtraError] = useState<string | null>(null)
+  const [bookmarks, setBookmarks] = useState<EntryBookmark[]>(editing?.bookmarks ?? [])
+  /** The bookmarks the edited scope would leave uncovered, after a save was refused. */
+  const [outOfScope, setOutOfScope] = useState<Set<string> | null>(null)
+  /** For a URL an entry covers: its new main URL, a bookmark, or a separate entry after all (to pause on its own). */
+  const [saveAs, setSaveAs] = useState<'main' | 'bookmark' | 'new'>('main')
+  const [targetId, setTargetId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -71,12 +98,16 @@ export function EntryForm({
   const [pending, setPending] = useState<{entry: VaultEntry; history: number; bookmarks: number; prefs: Prefs} | null>(null)
   const [dontShowAgain, setDontShowAgain] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
+  const parsedUrl = parseUserUrl(url)
+  // Adding a page of a site already in the list: saved into that entry.
+  const targets = editing || !parsedUrl ? [] : bookmarkTargets(entries, parsedUrl.href)
+  const target = targets.find((e) => e.id === targetId) ?? targets[0]
 
-  async function save(entry: VaultEntry, skipNoticeFromNow: boolean) {
+  async function save(entry: VaultEntry, skipNoticeFromNow: boolean, into = false) {
     setBusy(true)
     setSaveFailed(false)
     try {
-      await onSave(entry, !editing, skipNoticeFromNow)
+      await (into ? onSaveInto(entry) : onSave(entry, !editing, skipNoticeFromNow))
     } catch (e) {
       // Nothing was protected: say so instead of leaving the form as it was.
       console.error(e)
@@ -87,19 +118,47 @@ export function EntryForm({
     }
   }
 
+  async function submitInto(into: VaultEntry) {
+    let entry: VaultEntry
+    try {
+      entry = saveAs === 'main' ? moveEntryUrl(into, url) : addBookmark(into, {url, title})
+    } catch (e) {
+      if (isCoreError(e, 'invalid-url')) return setError(t('errInvalidUrl'))
+      throw e
+    }
+    // A new main URL on another subdomain may be another entry's own.
+    const duplicate = saveAs === 'main' ? findDuplicate(entries, entry, into.id) : undefined
+    if (duplicate) return setError(t(duplicate.paused ? 'errDuplicatePaused' : 'errDuplicate', entryTitle(duplicate)))
+    return save(entry, false, true)
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
+    setOutOfScope(null)
+    if (target && saveAs !== 'new') return submitInto(target)
     const extra = parseExtraHosts(extraHosts)
     if (extra.invalid.length > 0) {
       setExtraOpen(true)
       return setExtraError(t('errExtraHost', extra.invalid.join(' ')))
     }
-    const input: EntryInput = {url, title, matchMode, extraHosts: extra.hosts}
+    // The entry's own host would be dropped without a word (it is covered
+    // anyway), which reads as "saved, then lost" — e.g. a page URL pasted
+    // here to keep it: say so instead.
+    const ownHost = matchMode === 'site' && parsedUrl ? hostOf(parsedUrl.href) : null
+    if (ownHost && extra.hosts.includes(ownHost)) {
+      setExtraOpen(true)
+      return setExtraError(t('errExtraHostOwn', ownHost))
+    }
+    const input: EntryInput = {url, title, matchMode, extraHosts: extra.hosts, ...(editing ? {bookmarks} : {})}
     let entry: VaultEntry
     try {
-      entry = editing ? editEntry(editing, input) : createEntry(input, Date.now())
+      entry = editing ? editEntry(editing, input) : newEntry(input)
     } catch (e) {
       if (isCoreError(e, 'invalid-url')) return setError(t('errInvalidUrl'))
+      if (isCoreError(e, 'bookmark-out-of-scope') && parsedUrl) {
+        const outside = bookmarksOutOfScope({url: parsedUrl.href, matchMode, extraHosts: extra.hosts}, bookmarks)
+        return setOutOfScope(new Set(outside.map((b) => b.id)))
+      }
       throw e
     }
     const duplicate = findDuplicate(entries, entry, editing?.id)
@@ -111,10 +170,10 @@ export function EntryForm({
     if (skipNotice || paused) return save(entry, false)
     setBusy(true)
     let history: number
-    let bookmarks: number
+    let browserBookmarks: number
     let prefs: Prefs
     try {
-      ;[history, bookmarks, prefs] = await Promise.all([
+      ;[history, browserBookmarks, prefs] = await Promise.all([
         countHistoryFor(entry),
         findBookmarksFor(entry).then((found) => found.length),
         loadPrefs()
@@ -125,10 +184,23 @@ export function EntryForm({
     // A new site / URL / extra host always gets the notice (it also explains
     // that future visits are cleaned). Editing only the title asks only when
     // something is there to delete, e.g. a bookmark added since.
-    if (!widensScope(editing, entry) && history === 0 && bookmarks === 0) return save(entry, false)
+    if (!widensScope(editing, entry) && history === 0 && browserBookmarks === 0) return save(entry, false)
     setDontShowAgain(false)
-    setPending({entry, history, bookmarks, prefs})
+    setPending({entry, history, bookmarks: browserBookmarks, prefs})
   }
+
+  const titleField = (
+    <Field label={t('fieldTitle')} htmlFor="title">
+      <Input
+        id="title"
+        className={fieldClass}
+        autoFocus={!!initial?.url}
+        placeholder={t('untitledEntry')}
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+      />
+    </Field>
+  )
 
   return (
     <div className={cn('relative flex flex-col', pending && 'min-h-[460px]')}>
@@ -151,69 +223,146 @@ export function EntryForm({
               placeholder="example.com"
             />
           </Field>
-          <Field label={t('fieldTitle')} htmlFor="title">
-            <Input
-              id="title"
-              className={fieldClass}
-              autoFocus={!!initial?.url}
-              placeholder={t('untitledEntry')}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </Field>
-          <Field label={t('fieldMatchMode')}>
-            <ChoiceCards
-              value={matchMode}
-              onChange={setMatchMode}
-              options={[
-                {value: 'site', label: t('matchSite')},
-                {value: 'exact', label: t('matchExact')}
-              ]}
-            />
-            <HelpLink topic="matchMode" label="faqMatchLink" />
-          </Field>
-          <div className="panel grid grid-cols-1">
-            <button
-              type="button"
-              className="focus-visible:ring-ring/50 flex min-h-11 items-center justify-between rounded-xl px-3 text-left text-[13px] font-medium outline-none focus-visible:ring-2"
-              aria-expanded={extraOpen}
-              aria-controls="extra-hosts"
-              onClick={() => setExtraOpen((open) => !open)}
-            >
-              {t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
-              {extraOpen ? (
-                <ChevronUp className="text-muted-foreground size-4" aria-hidden />
+          {target && (
+            <>
+              {targets.length > 1 && saveAs !== 'new' ? (
+                <Field label={t('fieldSaveInto')} htmlFor="save-into" hint={t('saveIntoHint', entryTitle(target))}>
+                  <NativeSelect id="save-into" className="w-full" value={target.id} onChange={(e) => setTargetId(e.target.value)}>
+                    {targets.map((e) => (
+                      <NativeSelectOption key={e.id} value={e.id}>
+                        {entryTitle(e)}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
               ) : (
-                <ChevronDown className="text-muted-foreground size-4" aria-hidden />
+                <p role="status" className="bg-accent text-accent-foreground rounded-[10px] p-3 text-xs leading-relaxed">
+                  {t('saveIntoHint', entryTitle(target))}
+                </p>
               )}
-            </button>
-            {extraOpen && (
-              <div className="grid grid-cols-1 gap-2 px-3 pb-3">
-                <Textarea
-                  id="extra-hosts"
-                  aria-label={t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
-                  rows={3}
-                  spellCheck={false}
-                  className="bg-background dark:bg-background rounded-lg px-3 font-mono text-xs leading-relaxed md:text-xs"
-                  placeholder={'video.example.net\npay.example.org'}
-                  aria-invalid={extraError ? true : undefined}
-                  value={extraHosts}
-                  onChange={(e) => {
-                    setExtraHosts(e.target.value)
-                    setExtraError(null)
-                  }}
+              <Field label={t('fieldSaveAs')}>
+                <ChoiceCards
+                  value={saveAs}
+                  onChange={setSaveAs}
+                  options={[
+                    {value: 'main', label: t('saveAsMain')},
+                    {value: 'bookmark', label: t('saveAsBookmark')},
+                    {value: 'new', label: t('saveAsNew')}
+                  ]}
                 />
-                {extraError ? (
-                  <p className="text-destructive text-xs">{extraError}</p>
-                ) : (
-                  <p className="text-muted-foreground text-xs leading-relaxed">{t('fieldExtraHostsHint')}</p>
+              </Field>
+              {saveAs === 'bookmark' && titleField}
+            </>
+          )}
+          {(!target || saveAs === 'new') && (
+            <>
+              {titleField}
+              <Field label={t('fieldMatchMode')}>
+                <ChoiceCards
+                  value={matchMode}
+                  onChange={setMatchMode}
+                  options={[
+                    {value: 'site', label: t('matchSite')},
+                    {value: 'exact', label: t('matchExact')}
+                  ]}
+                />
+                <HelpLink topic="matchMode" label="faqMatchLink" />
+              </Field>
+              <div className="panel grid grid-cols-1">
+                <button
+                  type="button"
+                  className="focus-visible:ring-ring/50 flex min-h-11 items-center justify-between rounded-xl px-3 text-left text-[13px] font-medium outline-none focus-visible:ring-2"
+                  aria-expanded={extraOpen}
+                  aria-controls="extra-hosts"
+                  onClick={() => setExtraOpen((open) => !open)}
+                >
+                  {t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
+                  {extraOpen ? (
+                    <ChevronUp className="text-muted-foreground size-4" aria-hidden />
+                  ) : (
+                    <ChevronDown className="text-muted-foreground size-4" aria-hidden />
+                  )}
+                </button>
+                {extraOpen && (
+                  <div className="grid grid-cols-1 gap-2 px-3 pb-3">
+                    <Textarea
+                      id="extra-hosts"
+                      aria-label={t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
+                      rows={3}
+                      spellCheck={false}
+                      className="bg-background dark:bg-background rounded-lg px-3 font-mono text-xs leading-relaxed md:text-xs"
+                      placeholder={'video.example.net\npay.example.org'}
+                      aria-invalid={extraError ? true : undefined}
+                      value={extraHosts}
+                      onChange={(e) => {
+                        setExtraHosts(e.target.value)
+                        setExtraError(null)
+                      }}
+                    />
+                    {extraError ? (
+                      <p className="text-destructive text-xs">{extraError}</p>
+                    ) : (
+                      <p className="text-muted-foreground text-xs leading-relaxed">{t('fieldExtraHostsHint')}</p>
+                    )}
+                  </div>
                 )}
               </div>
-            )}
-          </div>
-          <div className="-mt-2">
-            <HelpLink topic="extraHosts" label="faqExtraLink" />
-          </div>
+              <div className="-mt-2">
+                <HelpLink topic="extraHosts" label="faqExtraLink" />
+              </div>
+            </>
+          )}
+          {editing && editing.bookmarks.length > 0 && (
+            <div className="panel grid grid-cols-1 gap-2 p-3">
+              <p className="text-[13px] font-medium">{t('fieldBookmarks', String(bookmarks.length))}</p>
+              {bookmarks.length > 0 && (
+                <ul className="grid grid-cols-1 gap-2">
+                  {bookmarks.map((bookmark) => (
+                    <li key={bookmark.id} className="flex items-start gap-1">
+                      <div className="grid min-w-0 flex-1 grid-cols-1 gap-1">
+                        <Input
+                          aria-label={t('fieldTitle')}
+                          className="bg-background dark:bg-background h-9 rounded-lg px-3 text-[13px] md:text-[13px]"
+                          placeholder={t('untitledEntry')}
+                          aria-invalid={outOfScope?.has(bookmark.id) || undefined}
+                          value={bookmark.title}
+                          onChange={(e) => {
+                            const value = e.target.value
+                            setBookmarks((list) => list.map((b) => (b.id === bookmark.id ? {...b, title: value} : b)))
+                          }}
+                        />
+                        <span className="text-muted-foreground truncate px-1 font-mono text-[11px]">{bookmark.url}</span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="mt-0.5 rounded-lg"
+                        aria-label={t('deleteBookmark')}
+                        title={t('deleteBookmark')}
+                        onClick={() => {
+                          setBookmarks((list) => list.filter((b) => b.id !== bookmark.id))
+                          setOutOfScope((ids) => {
+                            if (!ids) return ids
+                            const rest = new Set(ids)
+                            rest.delete(bookmark.id)
+                            return rest.size > 0 ? rest : null
+                          })
+                        }}
+                      >
+                        <X />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {outOfScope ? (
+                <p className="text-destructive text-xs leading-relaxed">{t('errBookmarkScope', String(outOfScope.size))}</p>
+              ) : (
+                <p className="text-muted-foreground text-xs leading-relaxed">{t('fieldBookmarksHint')}</p>
+              )}
+            </div>
+          )}
         </fieldset>
         {saveFailed && (
           <p role="alert" className="text-destructive px-4 pb-3 text-xs">

@@ -746,5 +746,80 @@
   },
   "faqSecretWarn": {
     "message": "正因为哪里都没保存，忘了口令谁也找不回来，只能用恢复码打开。口令和恢复码都丢了，列表就再也打不开了。"
+  },
+  "saveIntoHint": {
+    "message": "这个网址已在“$TITLE$”的范围内。",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example"
+      }
+    }
+  },
+  "fieldSaveInto": {
+    "message": "保存到"
+  },
+  "fieldSaveAs": {
+    "message": "保存方式"
+  },
+  "saveAsMain": {
+    "message": "替换主网址（打开这个链接时直接到这一页）"
+  },
+  "saveAsBookmark": {
+    "message": "另存为书签"
+  },
+  "fieldBookmarks": {
+    "message": "书签（$COUNT$）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "fieldBookmarksHint": {
+    "message": "书签用“添加当前页”或“手动添加”保存，这里可以改名或删除。"
+  },
+  "deleteBookmark": {
+    "message": "删除书签"
+  },
+  "entryBookmarks": {
+    "message": "书签：$COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errBookmarkScope": {
+    "message": "有 $COUNT$ 个书签不在这个链接的范围内，打开它们时不会清理记录。请先删除它们，或改回原来的网址。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errExtraHostOwn": {
+    "message": "$HOST$ 就是这个链接自己的域名，已经包含在内，不用再加。要保存某个网页，请用“添加当前页”或“手动添加”。",
+    "placeholders": {
+      "host": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "bmImportedBookmarks": {
+    "message": "其中 $COUNT$ 条存为已有链接的书签。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "saveAsNew": {
+    "message": "单独建一个链接（可以单独暂停）"
   }
 }

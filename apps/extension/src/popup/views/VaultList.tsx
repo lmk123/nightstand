@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
-import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal} from 'lucide-react'
-import {searchEntries, type VaultEntry} from '@nightstand/core'
+import {AppWindow, Bookmark, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal} from 'lucide-react'
+import {searchEntries, textMatches, type EntryBookmark, type VaultEntry} from '@nightstand/core'
 import {cn} from 'cn'
 import {Button} from '@/components/ui/button'
 import {t} from '@/platform/i18n'
@@ -11,6 +11,35 @@ import {Header} from '../components/Header'
 import {buttonClass, outlineButtonClass} from '../components/styles'
 import {usePageAccess} from '../prefs'
 import {entryTitle} from '../title'
+
+/** A list selection: an entry, or one of its bookmarks. */
+interface Selection {
+  entryId: string
+  bookmarkId?: string
+}
+
+/** A row of the list: an entry, or a bookmark shown under its (selected) entry. */
+interface Row {
+  entry: VaultEntry
+  bookmark?: EntryBookmark
+}
+
+// The ↵ hint is a pseudo-element, so the button's text stays just "打开".
+const openButtonClass =
+  "rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']"
+
+/**
+ * The row a search selects first: an entry matching on its own fields, or,
+ * for one found through a bookmark, that bookmark.
+ */
+function firstMatch(visible: readonly VaultEntry[], matching: ReadonlySet<string>, query: string): Selection | null {
+  for (const entry of visible) {
+    if (textMatches([entry.title, entry.url, ...entry.extraHosts], query)) return {entryId: entry.id}
+    const bookmark = entry.bookmarks.find((b) => matching.has(b.id))
+    if (bookmark) return {entryId: entry.id, bookmarkId: bookmark.id}
+  }
+  return visible[0] ? {entryId: visible[0].id} : null
+}
 
 export function VaultList({
   entries,
@@ -29,7 +58,8 @@ export function VaultList({
   notice?: React.ReactNode
   skipCoverNotice: boolean
   onSkipCoverNotice: (skip: boolean) => Promise<void>
-  onOpen: (entry: VaultEntry) => void
+  /** Opens the entry's main URL, or `bookmark` when given. */
+  onOpen: (entry: VaultEntry, bookmark?: EntryBookmark) => void
   onEdit: (entry: VaultEntry) => void
   /** Pauses an active entry or resumes a paused one. */
   onTogglePause: (entry: VaultEntry) => void
@@ -39,7 +69,8 @@ export function VaultList({
   onLock: () => void
 }) {
   const [query, setQuery] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  /** The row picked by click or arrow keys: an entry, or one of its bookmarks. */
+  const [picked, setPicked] = useState<Selection | null>(null)
   // The header toggle's prefs and `turnOn`, while the sheet before turning on is open.
   const [coverNotice, setCoverNotice] = useState<{mute: boolean; granted: boolean; turnOn: () => void} | null>(null)
   // "Don't show again" counts only once access is granted (without it, the tick
@@ -48,11 +79,25 @@ export function VaultList({
   const access = usePageAccess()
   const showCoverNotice = !skipCoverNotice || access !== true
   const visible = useMemo(() => searchEntries(entries, query), [entries, query])
+  const searching = query.trim() !== ''
+  // While searching, entries open up to show the bookmarks that match.
+  const matching = useMemo(
+    () => new Set(searching ? visible.flatMap((e) => e.bookmarks.filter((b) => textMatches([b.title, b.url], query)).map((b) => b.id)) : []),
+    [visible, searching, query]
+  )
   // Opening a site is never a single click: a stray click on a shared screen
   // must not load it. A click (or the arrow keys) only selects a row; its
   // "Open" button or Enter opens it. While searching, the first match is
-  // selected, so Enter opens exactly the row that is highlighted.
-  const selected = visible.find((e) => e.id === selectedId) ?? (query.trim() ? visible[0] : undefined)
+  // selected (an entry, or the bookmark that matched), so Enter opens exactly
+  // the row that is highlighted.
+  const selection = (picked && visible.some((e) => e.id === picked.entryId) ? picked : null) ?? (searching ? firstMatch(visible, matching, query) : null)
+  const selected = visible.find((e) => e.id === selection?.entryId)
+  const selectedBookmark = selection?.bookmarkId ? selected?.bookmarks.find((b) => b.id === selection.bookmarkId) : undefined
+  // The selected entry shows its bookmarks under it, like a folder.
+  const rows = visible.flatMap((entry) => {
+    const open = entry.id === selected?.id || entry.bookmarks.some((b) => matching.has(b.id))
+    return [{entry}, ...(open ? entry.bookmarks.map((bookmark) => ({entry, bookmark})) : [])] as Row[]
+  })
   const listRef = useRef<HTMLUListElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   // Focus goes back where it was when the sheet opened (else the search box, where ↑↓ and ↵ work).
@@ -67,13 +112,14 @@ export function VaultList({
 
   useEffect(() => {
     listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'})
-  }, [selected])
+  }, [selected, selectedBookmark])
 
   function moveSelection(step: 1 | -1) {
-    if (visible.length === 0) return
-    const at = selected ? visible.indexOf(selected) : -1
-    const next = at === -1 ? (step === 1 ? 0 : visible.length - 1) : (at + step + visible.length) % visible.length
-    setSelectedId(visible[next]!.id)
+    if (rows.length === 0) return
+    const at = selected ? rows.findIndex((r) => r.entry === selected && r.bookmark === selectedBookmark) : -1
+    const next = at === -1 ? (step === 1 ? 0 : rows.length - 1) : (at + step + rows.length) % rows.length
+    const row = rows[next]!
+    setPicked({entryId: row.entry.id, bookmarkId: row.bookmark?.id})
   }
 
   return (
@@ -139,7 +185,7 @@ export function VaultList({
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value)
-                  setSelectedId(null)
+                  setPicked(null)
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -148,7 +194,7 @@ export function VaultList({
                   } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && selected) {
                     // isComposing: Enter that confirms an IME candidate must not open anything.
                     e.preventDefault()
-                    onOpen(selected)
+                    onOpen(selected, selectedBookmark)
                   }
                 }}
               />
@@ -160,8 +206,51 @@ export function VaultList({
           {entries.length > 0 && visible.length === 0 && (
             <li className="text-muted-foreground p-6 text-center text-[13px]">{t('noMatches')}</li>
           )}
-          {visible.map((entry) => {
-            const isSelected = entry.id === selected?.id
+          {rows.map(({entry, bookmark}) => {
+            if (bookmark) {
+              const isSelected = bookmark === selectedBookmark
+              return (
+                <li
+                  key={`${entry.id} ${bookmark.id}`}
+                  aria-current={isSelected || undefined}
+                  className={cn(
+                    'flex h-10 shrink-0 items-center gap-1 rounded-[10px] pr-1.5 pl-7',
+                    isSelected ? 'bg-accent text-accent-foreground shadow-[inset_0_0_0_1px_var(--accent-line)]' : 'hover:bg-muted'
+                  )}
+                >
+                  <button
+                    type="button"
+                    className={cn(
+                      'focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2',
+                      entry.paused && '*:opacity-50'
+                    )}
+                    onClick={(e) => {
+                      setPicked({entryId: entry.id, bookmarkId: bookmark.id})
+                      if (e.detail > 0) searchRef.current?.focus()
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && isSelected) {
+                        e.preventDefault()
+                        onOpen(entry, bookmark)
+                      }
+                    }}
+                  >
+                    {/* Like the entries: the title only, never the URL. */}
+                    <Bookmark className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+                    <span className={cn('min-w-0 flex-1 truncate text-[13px]', isSelected && 'font-medium')}>
+                      {bookmark.title || t('untitledEntry')}
+                    </span>
+                  </button>
+                  {isSelected && (
+                    <Button size="sm" className={openButtonClass} onClick={() => onOpen(entry, bookmark)}>
+                      {t('vaultOpen')}
+                    </Button>
+                  )}
+                </li>
+              )
+            }
+            const isSelected = entry.id === selected?.id && !selectedBookmark
+            const count = entry.bookmarks.length
             return (
               <li
                 key={entry.id}
@@ -174,8 +263,9 @@ export function VaultList({
                 <button
                   type="button"
                   className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
+                  aria-expanded={count > 0 ? entry.id === selected?.id || entry.bookmarks.some((b) => matching.has(b.id)) : undefined}
                   onClick={(e) => {
-                    setSelectedId(entry.id)
+                    setPicked({entryId: entry.id})
                     // A mouse click hands focus back to the search box, where ↑↓ and ↵
                     // work (detail 0 = a keyboard "click": keep focus on the row).
                     if (e.detail > 0) searchRef.current?.focus()
@@ -194,6 +284,16 @@ export function VaultList({
                     <SiteAvatar text={entryTitle(entry)} icon={entry.icon} />
                     <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{entryTitle(entry)}</span>
                   </span>
+                  {count > 0 && (
+                    <span
+                      className={cn('flex shrink-0 items-center gap-0.5 text-[11px]', isSelected ? 'opacity-80' : 'text-muted-foreground')}
+                      title={t('entryBookmarks', String(count))}
+                    >
+                      <Bookmark className="size-3" aria-hidden />
+                      <span aria-hidden>{count}</span>
+                      <span className="sr-only">{t('entryBookmarks', String(count))}</span>
+                    </span>
+                  )}
                   {entry.paused && (
                     <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>
                   )}
@@ -225,8 +325,7 @@ export function VaultList({
                   <Pencil />
                 </Button>
                 {isSelected && (
-                  // The ↵ hint is a pseudo-element, so the button's text stays just "打开".
-                  <Button size="sm" className="rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']" onClick={() => onOpen(entry)}>
+                  <Button size="sm" className={openButtonClass} onClick={() => onOpen(entry)}>
                     {t('vaultOpen')}
                   </Button>
                 )}

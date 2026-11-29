@@ -747,5 +747,80 @@
   },
   "faqSecretWarn": {
     "message": "Precisely because nothing is stored, no one can recover a forgotten passphrase — only the recovery code can open the safe. Lose both, and the list can never be opened again."
+  },
+  "saveIntoHint": {
+    "message": "This URL is already within “$TITLE$”.",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example"
+      }
+    }
+  },
+  "fieldSaveInto": {
+    "message": "Save to"
+  },
+  "fieldSaveAs": {
+    "message": "Save as"
+  },
+  "saveAsMain": {
+    "message": "Replace its main URL (opening it goes straight to this page)"
+  },
+  "saveAsBookmark": {
+    "message": "Add as a bookmark"
+  },
+  "fieldBookmarks": {
+    "message": "Bookmarks ($COUNT$)",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "fieldBookmarksHint": {
+    "message": "Bookmarks are saved with “Add current page” or “Add manually”; rename or delete them here."
+  },
+  "deleteBookmark": {
+    "message": "Delete bookmark"
+  },
+  "entryBookmarks": {
+    "message": "Bookmarks: $COUNT$",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errBookmarkScope": {
+    "message": "Bookmarks outside this link’s scope: $COUNT$. Their history wouldn’t be cleaned, so delete them first or change the URL back.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errExtraHostOwn": {
+    "message": "$HOST$ is this link’s own domain and is already included. To save a page, use “Add current page” or “Add manually”.",
+    "placeholders": {
+      "host": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "bmImportedBookmarks": {
+    "message": "Saved as bookmarks of links already in the list: $COUNT$.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "saveAsNew": {
+    "message": "Add as a separate link (can be paused on its own)"
   }
 }

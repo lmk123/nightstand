@@ -1,6 +1,6 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord, isString, isStringArray} from './guards.ts'
-import {hostCandidates, hostOf, normalizeExactUrl, normalizeHost, parseUserUrl} from './url.ts'
+import {hostCandidates, hostOf, normalizeExactUrl, normalizeHost, parseHttpUrl, parseUserUrl} from './url.ts'
 
 /** `site`: the whole site including every subdomain (default). `exact`: this one address only. */
 export type MatchMode = 'site' | 'exact'
@@ -35,6 +35,22 @@ export interface VaultEntry {
    * resumes the entry (protection widens, never narrows).
    */
   paused?: true
+  /**
+   * More pages of this site to open besides `url` (where the user left off a
+   * long read, say), in the order saved. They decide only what can be opened,
+   * never what is protected: each must be covered by the entry itself (see
+   * `bookmarkFits`), so opening one is cleaned like the entry. Only `site`
+   * entries have any.
+   */
+  bookmarks: EntryBookmark[]
+}
+
+export interface EntryBookmark {
+  id: string
+  /** A normalized http(s) URL the entry covers. */
+  url: string
+  /** As the user typed it (or the page's title); empty means untitled. */
+  title: string
 }
 
 /** Longest icon accepted, in characters (a 32×32 PNG is a few KB). */
@@ -76,7 +92,8 @@ export interface VaultSettings {
 /**
  * Decrypted vault payload. `version` is the payload schema version:
  * 1 — initial; 2 — entries gain `extraHosts`; 3 — entries lose `note` and
- * `tags`; 4 — entries gain an optional `icon`. Optional fields whose loss
+ * `tags`; 4 — entries gain an optional `icon`; 5 — entries gain `bookmarks`
+ * (a v4 build re-saving would drop them, so it must refuse the payload). Optional fields whose loss
  * on an older build only costs a preference (`skipSaveNotice`,
  * `skipSaveCheck`, `skipCoverNotice`) were added without a bump (see
  * packages/core/.claude/rules/storage/versioning.md), and so was an entry's
@@ -87,12 +104,12 @@ export interface VaultSettings {
  * behaviour. `migrateVaultData` drops it from older payloads.
  */
 export interface VaultData {
-  version: 4
+  version: 5
   entries: VaultEntry[]
   settings: VaultSettings
 }
 
-export const VAULT_DATA_VERSION = 4
+export const VAULT_DATA_VERSION = 5
 
 export function emptyVaultData(): VaultData {
   return {version: VAULT_DATA_VERSION, entries: [], settings: {}}
@@ -104,6 +121,8 @@ export interface EntryInput {
   matchMode?: MatchMode
   /** Hosts or URLs as typed; see `parseExtraHosts`. */
   extraHosts?: readonly string[]
+  /** Each must fit the entry (`bookmarkFits`); see `createEntry`. */
+  bookmarks?: readonly EntryBookmark[]
 }
 
 export interface ParsedExtraHosts {
@@ -134,8 +153,10 @@ export function parseExtraHosts(input: string | readonly string[]): ParsedExtraH
 
 /**
  * Validates and normalizes user input into a new entry. Throws `invalid-url`,
- * or `invalid-host` when an extra host doesn't parse (check with
- * `parseExtraHosts` first to show which).
+ * `invalid-host` when an extra host doesn't parse (check with
+ * `parseExtraHosts` first to show which), or `bookmark-out-of-scope` when a
+ * bookmark isn't covered by the entry (check with `bookmarksOutOfScope`).
+ * Bookmarks that repeat the entry's URL or an earlier bookmark are dropped.
  */
 export function createEntry(
   input: EntryInput,
@@ -153,15 +174,47 @@ export function createEntry(
   if (extra.invalid.length > 0) throw new CoreError('invalid-host', extra.invalid.join(' '))
   // The entry's own host is already covered in `site` mode.
   const ownHost = matchMode === 'site' ? hostOf(url) : null
+  const extraHosts = extra.hosts.filter((h) => h !== ownHost)
+  const outside = bookmarksOutOfScope({url, matchMode, extraHosts}, input.bookmarks ?? [])
+  if (outside.length > 0) throw new CoreError('bookmark-out-of-scope', String(outside.length))
   return {
     id,
     url,
     title,
     matchMode,
-    extraHosts: extra.hosts.filter((h) => h !== ownHost),
+    extraHosts,
     createdAt: now,
-    openCount: 0
+    openCount: 0,
+    bookmarks: dedupeBookmarks(url, input.bookmarks ?? [])
   }
+}
+
+/**
+ * Can `url` be one of this entry's bookmarks: is it an http(s) URL the entry
+ * covers (so opening it is cleaned too)? Only `site` entries take bookmarks:
+ * an `exact` entry is about one address.
+ */
+export function bookmarkFits(entry: EntryScope, url: string): boolean {
+  return entry.matchMode === 'site' && entryCoversUrl(entry, url)
+}
+
+/** The bookmarks `entry` would not cover (see `bookmarkFits`). */
+export function bookmarksOutOfScope<T extends Pick<EntryBookmark, 'url'>>(entry: EntryScope, bookmarks: readonly T[]): T[] {
+  return bookmarks.filter((b) => !bookmarkFits(entry, b.url))
+}
+
+/** Normalized bookmarks without the entry's own URL or repeats (same address as `exact` matching sees it). */
+function dedupeBookmarks(entryUrl: string, bookmarks: readonly EntryBookmark[]): EntryBookmark[] {
+  const seen = new Set([normalizeExactUrl(entryUrl)])
+  const out: EntryBookmark[] = []
+  for (const b of bookmarks) {
+    const parsed = parseHttpUrl(b.url)
+    const key = parsed ? normalizeExactUrl(parsed.href) : null
+    if (!parsed || !key || seen.has(key)) continue
+    seen.add(key)
+    out.push({id: b.id, url: parsed.href, title: b.title.trim()})
+  }
+  return out
 }
 
 /**
@@ -176,7 +229,8 @@ export function isUntitled(entry: Pick<VaultEntry, 'url' | 'title'>): boolean {
 }
 
 /**
- * Applies an edit; the URL is re-validated. Throws `invalid-url`. The icon is
+ * Applies an edit; the URL is re-validated. Throws `invalid-url`, or
+ * `bookmark-out-of-scope` when the edit leaves a bookmark uncovered. The icon is
  * kept while the entry stays on the same host; a new host drops it (the
  * caller may capture a new one).
  */
@@ -186,7 +240,8 @@ export function editEntry(entry: VaultEntry, patch: EntryInput): VaultEntry {
       url: patch.url,
       title: patch.title,
       matchMode: patch.matchMode ?? entry.matchMode,
-      extraHosts: patch.extraHosts ?? entry.extraHosts
+      extraHosts: patch.extraHosts ?? entry.extraHosts,
+      bookmarks: patch.bookmarks ?? entry.bookmarks
     },
     entry.createdAt,
     entry.id
@@ -196,6 +251,113 @@ export function editEntry(entry: VaultEntry, patch: EntryInput): VaultEntry {
   if (entry.icon !== undefined && hostOf(updated.url) === hostOf(entry.url)) updated.icon = entry.icon
   if (entry.paused) updated.paused = true
   return updated
+}
+
+/**
+ * The entries a URL being added belongs to, so it is saved into one of them
+ * instead of as a new entry: `site` entries that cover it (see
+ * `bookmarkFits`). Active entries when any covers it, else paused ones; more
+ * than one means the user picks.
+ */
+export function bookmarkTargets(entries: readonly VaultEntry[], url: string): VaultEntry[] {
+  const fitting = entries.filter((e) => bookmarkFits(e, url))
+  const active = activeEntries(fitting)
+  return active.length > 0 ? active : fitting
+}
+
+/**
+ * Adds a bookmark to an entry that covers it. Throws `invalid-url` or
+ * `bookmark-out-of-scope`. A URL the entry already opens (its own or a
+ * bookmark's) adds nothing; a repeated bookmark takes the new title.
+ */
+export function addBookmark(
+  entry: VaultEntry,
+  input: {url: string; title?: string},
+  id: string = crypto.randomUUID()
+): VaultEntry {
+  const parsed = parseUserUrl(input.url)
+  if (!parsed) throw new CoreError('invalid-url')
+  if (!bookmarkFits(entry, parsed.href)) throw new CoreError('bookmark-out-of-scope', '1')
+  const key = normalizeExactUrl(parsed.href)
+  if (key === normalizeExactUrl(entry.url)) return entry
+  const title = input.title?.trim() ?? ''
+  const at = entry.bookmarks.findIndex((b) => normalizeExactUrl(b.url) === key)
+  const bookmarks =
+    at === -1 ? [...entry.bookmarks, {id, url: parsed.href, title}] : entry.bookmarks.map((b, i) => (i === at ? {...b, title} : b))
+  return {...entry, bookmarks}
+}
+
+export interface UrlImport {
+  /** New entries, in input order. */
+  added: VaultEntry[]
+  /** Entries already in the vault that gained bookmarks, as updated. */
+  updated: VaultEntry[]
+  /** Input index → the paused entry that item duplicates (it adds nothing). */
+  pausedDuplicates: Map<number, string>
+}
+
+/**
+ * Sorts URLs being imported (browser bookmarks) the way adding one by one
+ * would: in `site` mode, a URL an active entry (already there or added by
+ * this import) covers becomes that entry's bookmark; anything else is a new
+ * entry unless it duplicates one (`findDuplicate`). Items that aren't
+ * http(s) URLs are skipped.
+ */
+export function importUrls(
+  entries: readonly VaultEntry[],
+  items: readonly {url: string; title: string}[],
+  matchMode: MatchMode,
+  now: number
+): UrlImport {
+  const added: VaultEntry[] = []
+  const updated = new Map<string, VaultEntry>()
+  const pausedDuplicates = new Map<number, string>()
+  const current = () => [...entries.map((e) => updated.get(e.id) ?? e), ...added]
+  items.forEach((item, index) => {
+    let entry: VaultEntry
+    try {
+      entry = createEntry({url: item.url, title: item.title, matchMode}, now)
+    } catch {
+      return
+    }
+    if (matchMode === 'site') {
+      const target = activeEntries(bookmarkTargets(current(), entry.url))[0]
+      if (target) {
+        const next = addBookmark(target, {url: entry.url, title: item.title})
+        if (next === target) return
+        const at = added.indexOf(target)
+        if (at === -1) updated.set(target.id, next)
+        else added[at] = next
+        return
+      }
+    }
+    const existing = findDuplicate(entries, entry)
+    if (existing?.paused) pausedDuplicates.set(index, existing.id)
+    if (existing || findDuplicate(added, entry)) return
+    added.push(entry)
+  })
+  return {added, updated: [...updated.values()], pausedDuplicates}
+}
+
+/**
+ * Points an entry at another page it covers (where the user left off), title
+ * and protection unchanged. Throws `invalid-url` or `bookmark-out-of-scope`.
+ * When the new page is on another host (a subdomain, an extra host), the old
+ * host becomes an extra host, so nothing the entry protected drops out. A
+ * bookmark of that very page is dropped, as the entry now opens it.
+ */
+export function moveEntryUrl(entry: VaultEntry, url: string): VaultEntry {
+  const parsed = parseUserUrl(url)
+  if (!parsed) throw new CoreError('invalid-url')
+  if (!bookmarkFits(entry, parsed.href)) throw new CoreError('bookmark-out-of-scope', '1')
+  const oldHost = hostOf(entry.url)
+  return editEntry(entry, {
+    url: parsed.href,
+    // An old entry titled with its URL or domain would otherwise show that
+    // address once the URL changes (see `isUntitled`).
+    title: isUntitled(entry) ? '' : entry.title,
+    extraHosts: oldHost ? [...entry.extraHosts, oldHost] : entry.extraHosts
+  })
 }
 
 /**
@@ -364,14 +526,18 @@ export function updateSettings(data: VaultData, patch: Partial<VaultSettings>): 
   return {...data, settings: {...data.settings, ...patch}}
 }
 
-/** Case-insensitive search over title, URL and extra hosts; every whitespace-separated term must match. */
+/**
+ * Case-insensitive search over title, URL, extra hosts and bookmarks (titles
+ * and URLs); every whitespace-separated term must match.
+ */
 export function searchEntries(entries: readonly VaultEntry[], query: string): VaultEntry[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (terms.length === 0) return [...entries]
-  return entries.filter((e) => {
-    const haystack = [e.title, e.url, ...e.extraHosts].join('\n').toLowerCase()
-    return terms.every((term) => haystack.includes(term))
-  })
+  return entries.filter((e) => textMatches([e.title, e.url, ...e.extraHosts, ...e.bookmarks.flatMap((b) => [b.title, b.url])], query))
+}
+
+/** Does every whitespace-separated term of `query` occur in `texts` (case-insensitive)? True for a blank query. */
+export function textMatches(texts: readonly string[], query: string): boolean {
+  const haystack = texts.join('\n').toLowerCase()
+  return query.toLowerCase().split(/\s+/).filter(Boolean).every((term) => haystack.includes(term))
 }
 
 const MATCH_MODES: readonly string[] = ['site', 'exact']
@@ -408,26 +574,41 @@ function isVaultEntryV2(value: unknown): value is EntryV1 & {extraHosts: string[
 }
 
 /** A v3 entry: v4 fields minus `icon`. */
-function isVaultEntryV3(value: unknown): value is Omit<VaultEntry, 'icon'> {
+function isVaultEntryV3(value: unknown): value is Omit<VaultEntry, 'icon' | 'bookmarks'> {
   return isRecord(value) && hasCommonEntryFields(value) && isStringArray(value.extraHosts)
 }
 
-/**
- * A current entry. An `icon` that isn't an acceptable `data:` URL doesn't
- * fail the entry; `migrateVaultData` drops it instead.
- */
-export function isVaultEntry(value: unknown): value is VaultEntry {
+/** A v4 entry: v5 fields minus `bookmarks`. */
+function isVaultEntryV4(value: unknown): value is Omit<VaultEntry, 'bookmarks'> {
   if (!isVaultEntryV3(value)) return false
   const {icon} = value as {icon?: unknown}
   return icon === undefined || isString(icon)
 }
 
-/** Copies only the current entry fields, so removed ones (`note`, `tags`) don't linger. */
+function isEntryBookmark(value: unknown): value is EntryBookmark {
+  return isRecord(value) && isString(value.id) && isString(value.url) && isString(value.title)
+}
+
+/**
+ * A current entry. An `icon` that isn't an acceptable `data:` URL, or a
+ * bookmark that is malformed or not covered by the entry, doesn't fail the
+ * entry; `migrateVaultData` drops it instead.
+ */
+export function isVaultEntry(value: unknown): value is VaultEntry {
+  return isVaultEntryV4(value) && Array.isArray((value as {bookmarks?: unknown}).bookmarks)
+}
+
+/**
+ * Copies only the current entry fields, so removed ones (`note`, `tags`)
+ * don't linger. Bookmarks that are malformed or that the entry doesn't cover
+ * (an edited backup) are dropped: opening one would not be cleaned.
+ */
 function pickEntry(
-  e: Omit<VaultEntry, 'extraHosts' | 'icon' | 'paused'>,
+  e: Omit<VaultEntry, 'extraHosts' | 'icon' | 'paused' | 'bookmarks'>,
   extraHosts: string[],
   icon?: unknown,
-  paused?: unknown
+  paused?: unknown,
+  bookmarks: readonly unknown[] = []
 ): VaultEntry {
   const entry: VaultEntry = {
     id: e.id,
@@ -436,12 +617,15 @@ function pickEntry(
     matchMode: e.matchMode,
     extraHosts,
     createdAt: e.createdAt,
-    openCount: e.openCount
+    openCount: e.openCount,
+    bookmarks: []
   }
   if (e.lastOpenedAt !== undefined) entry.lastOpenedAt = e.lastOpenedAt
   if (isEntryIcon(icon)) entry.icon = icon
   // Anything but `true` reads as active: a malformed value must not stop protection.
   if (paused === true) entry.paused = true
+  const valid = bookmarks.filter(isEntryBookmark).map((b) => ({id: b.id, url: b.url, title: b.title}))
+  entry.bookmarks = dedupeBookmarks(entry.url, valid).filter((b) => bookmarkFits(entry, b.url))
   return entry
 }
 
@@ -476,10 +660,19 @@ export function migrateVaultData(raw: unknown): VaultData {
       entries = raw.entries.map((e) => pickEntry(e, [...e.extraHosts]))
       break
     case 4:
-      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntry)) {
+      // v4 → v5: entries gain `bookmarks` (none yet).
+      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV4)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
       entries = raw.entries.map((e) => pickEntry(e, [...e.extraHosts], e.icon, (e as {paused?: unknown}).paused))
+      break
+    case 5:
+      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntry)) {
+        throw new CoreError('invalid-data', 'bad entries')
+      }
+      entries = raw.entries.map((e) =>
+        pickEntry(e, [...e.extraHosts], e.icon, (e as {paused?: unknown}).paused, e.bookmarks as readonly unknown[])
+      )
       break
     default:
       throw new CoreError('unsupported-version', `payload version ${String(raw.version)}`)

@@ -11,6 +11,7 @@ import {
   serializeBackup,
   toPlaintextExport,
   addEntry,
+  addBookmark,
   type VaultEntry
 } from '../src/index.ts'
 
@@ -174,5 +175,33 @@ describe('plaintext export', () => {
     const parsed = JSON.parse(toPlaintextExport(addEntry(emptyVaultData(), entry), 7))
     expect(parsed.entries[0]).not.toHaveProperty('icon')
     expect(parsed.entries[0].id).toBe('e1')
+  })
+})
+
+describe('mergeEntries bookmarks', () => {
+  const base = (id: string, url: string, extra: Partial<VaultEntry> = {}): VaultEntry => ({
+    ...createEntry({url}, 100, id),
+    ...extra
+  })
+
+  it('unions both copies\' bookmarks, once per address, whichever copy wins', () => {
+    const current = addBookmark(base('a', 'https://example.com/'), {url: 'example.com/1', title: 'One'}, 'b1')
+    const older = addBookmark(addBookmark(base('x', 'https://example.com/'), {url: 'example.com/1/', title: 'dup'}, 'b1'), {url: 'example.com/2'}, 'b2')
+    const kept = mergeEntries([current], [older])
+    expect(kept.updated).toBe(1)
+    expect(kept.entries[0]!.bookmarks.map((b) => [b.id, b.url, b.title])).toEqual([
+      ['b1', 'https://example.com/1', 'One'],
+      ['b2', 'https://example.com/2', '']
+    ])
+    const newer = {...older, lastOpenedAt: 500}
+    const won = mergeEntries([current], [newer])
+    expect(won.entries[0]!.bookmarks.map((b) => b.url)).toEqual(['https://example.com/1', 'https://example.com/2'])
+    expect(mergeEntries([kept.entries[0]!], [older]).unchanged).toBe(1)
+  })
+
+  it('drops a bookmark the merged entry would open itself', () => {
+    const current = addBookmark(base('a', 'https://example.com/'), {url: 'example.com/1'}, 'b1')
+    const newer = base('x', 'https://example.com/1', {lastOpenedAt: 500})
+    expect(mergeEntries([current], [newer]).entries[0]!.bookmarks).toEqual([])
   })
 })

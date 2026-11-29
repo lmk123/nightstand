@@ -746,5 +746,80 @@
   },
   "faqSecretWarn": {
     "message": "何も保存していないからこそ、忘れたパスフレーズは誰にも復元できません。金庫を開けられるのはリカバリーコードだけです。両方をなくすと、リストは二度と開けなくなります。"
+  },
+  "saveIntoHint": {
+    "message": "この URL はすでに「$TITLE$」の範囲内です。",
+    "placeholders": {
+      "title": {
+        "content": "$1",
+        "example": "Example"
+      }
+    }
+  },
+  "fieldSaveInto": {
+    "message": "保存先"
+  },
+  "fieldSaveAs": {
+    "message": "保存方法"
+  },
+  "saveAsMain": {
+    "message": "メイン URL を置き換える（開くとこのページに直接移動）"
+  },
+  "saveAsBookmark": {
+    "message": "ブックマークとして追加"
+  },
+  "fieldBookmarks": {
+    "message": "ブックマーク（$COUNT$）",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "fieldBookmarksHint": {
+    "message": "ブックマークは「現在のページを追加」または「手動で追加」で保存します。ここでは名前の変更と削除ができます。"
+  },
+  "deleteBookmark": {
+    "message": "ブックマークを削除"
+  },
+  "entryBookmarks": {
+    "message": "ブックマーク：$COUNT$ 件",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errBookmarkScope": {
+    "message": "このリンクの範囲外のブックマークが $COUNT$ 件あります。開いても履歴が削除されないため、先に削除するか、URL を元に戻してください。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errExtraHostOwn": {
+    "message": "$HOST$ はこのリンク自身のドメインなので、すでに含まれています。ページを保存するには「現在のページを追加」または「手動で追加」を使ってください。",
+    "placeholders": {
+      "host": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "bmImportedBookmarks": {
+    "message": "そのうち $COUNT$ 件は既存のリンクのブックマークとして保存しました。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "saveAsNew": {
+    "message": "別のリンクとして追加（個別に一時停止できます）"
   }
 }

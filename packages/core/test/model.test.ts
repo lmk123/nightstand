@@ -25,6 +25,12 @@ import {
   setEntryPaused,
   updateSettings,
   widensScope,
+  addBookmark,
+  bookmarkFits,
+  bookmarksOutOfScope,
+  bookmarkTargets,
+  importUrls,
+  moveEntryUrl,
   type VaultEntry
 } from '../src/index.ts'
 
@@ -41,7 +47,8 @@ describe('createEntry', () => {
       matchMode: 'site',
       extraHosts: [],
       createdAt: NOW,
-      openCount: 0
+      openCount: 0,
+      bookmarks: []
     })
   })
   it('normalizes extra hosts and drops the entry\'s own host in site mode', () => {
@@ -345,7 +352,7 @@ describe('migrateVaultData', () => {
     const v1Entry: Record<string, unknown> = {...current, note: 'n', tags: ['t']}
     delete v1Entry.extraHosts
     expect(migrateVaultData({version: 1, entries: [v1Entry]})).toEqual({
-      version: 4,
+      version: 5,
       entries: [current],
       settings: {}
     })
@@ -357,7 +364,7 @@ describe('migrateVaultData', () => {
     const current = {...createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x'), lastOpenedAt: NOW + 1}
     const v2Entry = {...current, note: 'n', tags: ['a', 'b']}
     const out = migrateVaultData({version: 2, entries: [v2Entry]})
-    expect(out.version).toBe(4)
+    expect(out.version).toBe(5)
     expect(out.entries).toEqual([current])
     expect(out.entries[0]).not.toHaveProperty('note')
     expect(out.entries[0]).not.toHaveProperty('tags')
@@ -366,7 +373,7 @@ describe('migrateVaultData', () => {
   it('upgrades v3 entries without icons; v4 keeps valid icons and drops the rest', () => {
     const current = {...createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x'), lastOpenedAt: NOW + 1}
     const v3 = migrateVaultData({version: 3, entries: [{...current, icon: ICON}]})
-    expect(v3.version).toBe(4)
+    expect(v3.version).toBe(5)
     expect(v3.entries).toEqual([current])
     const withIcon = {...current, icon: ICON}
     expect(migrateVaultData({version: 4, entries: [withIcon]}).entries).toEqual([withIcon])
@@ -409,5 +416,124 @@ describe('migrateVaultData', () => {
         expect(isCoreError(error, code as never), JSON.stringify(raw)).toBe(true)
       }
     }
+  })
+})
+
+describe('bookmarks', () => {
+  const site = (id = 's') => createEntry({url: 'example.com', title: 'Site', extraHosts: ['pay.example.net']}, NOW, id)
+  const bm = (url: string, title = '', id = url) => ({id, url, title})
+
+  it('fit only site entries that cover them', () => {
+    expect(bookmarkFits(site(), 'https://example.com/book/1')).toBe(true)
+    expect(bookmarkFits(site(), 'https://m.example.com/x')).toBe(true)
+    expect(bookmarkFits(site(), 'https://pay.example.net/order')).toBe(true)
+    expect(bookmarkFits(site(), 'https://example.org/')).toBe(false)
+    expect(bookmarkFits(site(), 'ftp://example.com/')).toBe(false)
+    const exact = createEntry({url: 'example.com/a', matchMode: 'exact', extraHosts: ['example.com']}, NOW)
+    expect(bookmarkFits(exact, 'https://example.com/b')).toBe(false)
+  })
+
+  it('createEntry / editEntry keep fitting bookmarks, drop repeats, and refuse ones out of scope', () => {
+    const e = createEntry(
+      {url: 'example.com/', bookmarks: [bm('https://example.com/a', ' A '), bm('https://example.com/a/', 'again'), bm('https://example.com')]},
+      NOW
+    )
+    expect(e.bookmarks).toEqual([{id: 'https://example.com/a', url: 'https://example.com/a', title: 'A'}])
+    expect(editEntry(e, {url: 'example.com', title: 'T'}).bookmarks).toEqual(e.bookmarks)
+    for (const patch of [{url: 'example.org'}, {url: 'example.com', matchMode: 'exact' as const}]) {
+      try {
+        editEntry(e, patch)
+        expect.unreachable()
+      } catch (error) {
+        expect(isCoreError(error, 'bookmark-out-of-scope')).toBe(true)
+      }
+    }
+    expect(editEntry(e, {url: 'example.org', bookmarks: []}).bookmarks).toEqual([])
+    expect(bookmarksOutOfScope({url: 'https://example.org/', matchMode: 'site'}, e.bookmarks)).toEqual(e.bookmarks)
+  })
+
+  it('addBookmark appends, retitles a repeat, ignores the entry URL, refuses other sites', () => {
+    const e = site()
+    const one = addBookmark(e, {url: 'example.com/book/1', title: 'Ch 1'}, 'b1')
+    expect(one.bookmarks).toEqual([{id: 'b1', url: 'https://example.com/book/1', title: 'Ch 1'}])
+    expect(addBookmark(one, {url: 'https://example.com/book/1/', title: 'Ch 1 again'}, 'b2').bookmarks).toEqual([
+      {id: 'b1', url: 'https://example.com/book/1', title: 'Ch 1 again'}
+    ])
+    expect(addBookmark(e, {url: 'https://www.example.com/'})).toBe(e)
+    expect(() => addBookmark(e, {url: 'example.org/x'})).toThrow()
+    expect(() => addBookmark(e, {url: ''})).toThrow()
+  })
+
+  it('moveEntryUrl points the entry at another covered page and keeps what it protected', () => {
+    const e = {...addBookmark(site(), {url: 'example.com/book/2'}, 'b2'), icon: ICON, openCount: 4}
+    const moved = moveEntryUrl(e, 'https://example.com/book/2')
+    expect(moved).toMatchObject({id: 's', title: 'Site', url: 'https://example.com/book/2', openCount: 4, icon: ICON, bookmarks: []})
+    expect(moved.extraHosts).toEqual(['pay.example.net'])
+    const sub = moveEntryUrl(site(), 'https://m.example.com/x')
+    expect(sub.extraHosts).toEqual(['pay.example.net', 'example.com'])
+    expect(widensScope(site(), sub)).toBe(false)
+    expect(entryCoversUrl(sub, 'https://example.com/')).toBe(true)
+    expect(() => moveEntryUrl(site(), 'https://example.org/')).toThrow()
+    // An old entry titled with its address stays untitled instead of showing it.
+    expect(moveEntryUrl({...site(), title: 'example.com'}, 'https://example.com/b').title).toBe('')
+  })
+
+  it('bookmarkTargets: covering site entries, active ones first, else paused ones', () => {
+    const a = site('a')
+    const b = createEntry({url: 'm.example.com'}, NOW, 'b')
+    const exact = createEntry({url: 'example.com/x', matchMode: 'exact'}, NOW, 'x')
+    const other = createEntry({url: 'example.org'}, NOW, 'o')
+    expect(bookmarkTargets([a, b, exact, other], 'https://m.example.com/1').map((e) => e.id)).toEqual(['a', 'b'])
+    expect(bookmarkTargets([a, exact], 'https://example.com/x').map((e) => e.id)).toEqual(['a'])
+    expect(bookmarkTargets([{...a, paused: true}, b], 'https://m.example.com/1').map((e) => e.id)).toEqual(['b'])
+    expect(bookmarkTargets([{...a, paused: true}], 'https://example.com/1').map((e) => e.id)).toEqual(['a'])
+    expect(bookmarkTargets([a, other], 'https://example.net/')).toEqual([])
+  })
+
+  it('searchEntries also matches bookmark titles and URLs', () => {
+    const e = addBookmark(site(), {url: 'example.com/novel/77', title: 'Chapter Seven'})
+    expect(searchEntries([e], 'seven')).toEqual([e])
+    expect(searchEntries([e], 'novel/77')).toEqual([e])
+  })
+
+  it('round-trip through the payload; v4 entries get none; bad or uncovered ones are dropped', () => {
+    const e = addBookmark(site(), {url: 'example.com/a', title: 'A'}, 'b1')
+    const data = addEntry(emptyVaultData(), e)
+    expect(migrateVaultData(JSON.parse(JSON.stringify(data)))).toEqual(data)
+    const v4: Record<string, unknown> = {...site()}
+    delete v4.bookmarks
+    expect(migrateVaultData({version: 4, entries: [v4]}).entries[0]!.bookmarks).toEqual([])
+    const bad = [bm('https://example.org/x'), {id: 1, url: 'https://example.com/b', title: ''}, bm('javascript:alert(1)'), 'x', bm('https://example.com/c')]
+    expect(migrateVaultData({version: 5, entries: [{...site(), bookmarks: bad}]}).entries[0]!.bookmarks).toEqual([bm('https://example.com/c')])
+    expect(() => migrateVaultData({version: 5, entries: [v4]})).toThrow()
+    expect(() => migrateVaultData({version: 5, entries: [{...site(), bookmarks: {}}]})).toThrow()
+  })
+
+  it('importUrls: in site mode covered URLs become bookmarks of active entries', () => {
+    const existing = site('e')
+    const paused = {...createEntry({url: 'example.org'}, NOW, 'p'), paused: true as const}
+    const out = importUrls(
+      [existing, paused],
+      [
+        {url: 'https://example.com/book/1', title: 'Ch 1'},
+        {url: 'https://example.com/', title: 'Home'},
+        {url: 'https://new.test/', title: 'New'},
+        {url: 'https://new.test/page', title: 'Page'},
+        {url: 'https://example.org/', title: 'Paused'},
+        {url: 'https://sub.example.org/', title: 'Under paused'},
+        {url: 'ftp://x', title: 'Bad'}
+      ],
+      'site',
+      NOW
+    )
+    expect(out.updated.map((e) => [e.id, e.bookmarks.map((b) => b.title)])).toEqual([['e', ['Ch 1']]])
+    expect(out.added.map((e) => [e.url, e.bookmarks.map((b) => b.title)])).toEqual([
+      ['https://new.test/', ['Page']],
+      ['https://sub.example.org/', []]
+    ])
+    expect([...out.pausedDuplicates]).toEqual([[4, 'p']])
+    const exact = importUrls([existing], [{url: 'https://example.com/book/1', title: ''}], 'exact', NOW)
+    expect(exact.added.map((e) => e.url)).toEqual(['https://example.com/book/1'])
+    expect(exact.updated).toEqual([])
   })
 })
