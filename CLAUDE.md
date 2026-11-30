@@ -47,7 +47,7 @@ pnpm run store          # 构建并打 zip，再生成 Chrome 网上应用店的
 - **网站图标只来自浏览器本地缓存**（Chromium 的 `_favicon`），绝不走网络（不抓 `/favicon.ico`，不用图标服务）。
 - **保险箱密钥（DEK）只存在于 popup 内存里。** 绝不写入任何存储（包括 `storage.session`），也绝不发给 background。关闭 popup 就销毁它——这*就是*上锁。没有“保持解锁 N 分钟”，没有定时器，不用 `idle`。锁定时的访问记录走公钥收件箱：后台只持有收件箱的**公钥**（`stamp`），只能把记录加密后追加到 `tray`、不能解密；私钥在加密载荷里，popup 解锁时才解开（见 `packages/core/src/crypto/tray.ts`）。
 - **磁盘上不能有明文。** 不要把编辑草稿或其他解密后的数据持久化到存储里。
-- **旁人可能看到的地方一律用中性措辞。** manifest 的 name/description/title/命令描述绝不能含 private、hide、secret、隐私、隐藏、私密之类的词——`apps/extension/tools/check-manifest-words.mjs` 在 `lint` 里强制检查。存储键也是中性的（`shelf`、`index`、`links`、`state`、`prefs`、`stamp`、`tray`）。
+- **旁人可能看到的地方一律用中性措辞。** manifest 的 name/description/title/命令描述绝不能含 private、hide、secret、隐私、隐藏、私密之类的词——`apps/extension/tools/check-manifest-words.mjs` 在 `lint` 里强制检查。存储键也是中性的（`shelf`、`index`、`links`、`state`、`prefs`、`stamp`、`tray`，以及托盘的分页 `tray.<n>`）。
 - 属于用户的决定（界面风格、默认值、体验取舍），列出选项问用户，不要自行假设。
 - PR 标题和正文用简体中文（代码标识符、路径、命令保持原样）。
 

@@ -5,6 +5,8 @@ import {
   findBookmark,
   hostOf,
   purgeTargets,
+  ruleCoversUrl,
+  setBookmarkIcons,
   type Bookmark,
   type Rule,
   type VaultData,
@@ -30,16 +32,23 @@ export interface Protection {
   visits: Visit[]
   /** Browser bookmarks to keep in the vault, icons captured (before the purge takes them). */
   bookmarks: Bookmark[]
+  /**
+   * Icons for the vault's own bookmarks on these sites that had none (by id):
+   * a visit since they were saved (while paused, say) may have cached one,
+   * and the purge takes it with the history.
+   */
+  icons: Map<string, string>
   /** Browser bookmark ids to delete once the vault is written. */
   browserIds: string[]
 }
 
 /**
- * What protecting `rules` moves out of the browser. `moveBookmarks` false
- * leaves browser bookmarks alone (the bookmark import has its own choice).
+ * What protecting `rules` moves out of the browser. `saved` are the vault's
+ * bookmarks as the change leaves them. `moveBookmarks` false leaves browser
+ * bookmarks alone (the bookmark import has its own choice).
  */
-export async function gatherProtection(rules: Rule[], moveBookmarks = true): Promise<Protection> {
-  if (rules.length === 0) return {rules, visits: [], bookmarks: [], browserIds: []}
+export async function gatherProtection(rules: Rule[], saved: readonly Bookmark[], moveBookmarks = true): Promise<Protection> {
+  if (rules.length === 0) return {rules, visits: [], bookmarks: [], icons: new Map(), browserIds: []}
   const [visits, nodes] = await Promise.all([historyVisitsFor(rules), moveBookmarks ? findBookmarksFor(rules) : []])
   const now = Date.now()
   const fresh: Bookmark[] = []
@@ -47,14 +56,19 @@ export async function gatherProtection(rules: Rule[], moveBookmarks = true): Pro
     if (!node.url || !hostOf(node.url) || findBookmark(fresh, node.url)) continue
     fresh.push(createBookmark({url: node.url, title: node.title}, node.dateAdded ?? now))
   }
+  const iconless = saved.filter((b) => !b.icon && rules.some((rule) => ruleCoversUrl(rule, b.url)))
   // Several at once: a big folder would otherwise take long enough that the popup gets closed.
-  const bookmarks = await mapConcurrent(fresh, ICON_CONCURRENCY, withIcon)
-  return {rules, visits, bookmarks, browserIds: nodes.map((n) => n.id)}
+  const [bookmarks, withIcons] = await Promise.all([
+    mapConcurrent(fresh, ICON_CONCURRENCY, withIcon),
+    mapConcurrent(iconless, ICON_CONCURRENCY, withIcon)
+  ])
+  const icons = new Map(withIcons.flatMap((b): [string, string][] => (b.icon ? [[b.id, b.icon]] : [])))
+  return {rules, visits, bookmarks, icons, browserIds: nodes.map((n) => n.id)}
 }
 
-/** `data` with what `protection` moves in: bookmarks it doesn't have yet (by address), and the history. */
+/** `data` with what `protection` moves in: icons, bookmarks it doesn't have yet (by address), and the history. */
 export function applyProtection(data: VaultData, protection: Protection): VaultData {
-  let next = data
+  let next = protection.icons.size > 0 ? setBookmarkIcons(data, protection.icons) : data
   for (const bookmark of [...protection.bookmarks].reverse()) {
     if (!findBookmark(next.bookmarks, bookmark.url)) next = addBookmark(next, bookmark)
   }

@@ -107,13 +107,12 @@ export async function catchUpOnUnlock(session: Session): Promise<Session> {
   if (merged) {
     data = merged
     changed = true
-  } else {
-    // Nothing new, but items may have aged out since the last unlock.
-    const pruned = pruneHistory(data.history, now)
-    if (pruned.length !== data.history.length) {
-      data = {...data, history: pruned}
-      changed = true
-    }
+  }
+  // Items may have aged out since the last unlock, whatever the tray held.
+  const pruned = pruneHistory(data.history, now)
+  if (pruned.length !== data.history.length) {
+    data = {...data, history: pruned}
+    changed = true
   }
 
   const icons = await findMissingIcons(data.bookmarks)
@@ -122,12 +121,20 @@ export async function catchUpOnUnlock(session: Session): Promise<Session> {
     changed = true
   }
 
+  // A failure up to here leaves nothing written: the caller goes on with `session`.
   let current = changed ? await commit(session, data) : session
-  // Every record goes, the ones that don't open too: no key will ever open them.
-  if (tray.length > 0) sendToBackground({type: 'drained', ids: tray.map(trayItemId)}).catch(console.error)
-  // After the commit: the stamp must never name a key the stored vault lacks.
-  if ((await loadStamp()) !== trayPublicKey(trayKey)) await saveStamp(makeStamp(trayKey))
-  current = await syncIndex(current)
+  // From here on the committed session is returned whatever fails: going on
+  // with the one from before would write the vault back without the merged
+  // visits (already drained) or without the tray key the stamp names.
+  try {
+    // Every record goes, the ones that don't open too: no key will ever open them.
+    if (tray.length > 0) sendToBackground({type: 'drained', ids: tray.map(trayItemId)}).catch(console.error)
+    // After the commit: the stamp must never name a key the stored vault lacks.
+    if ((await loadStamp()) !== trayPublicKey(trayKey)) await saveStamp(makeStamp(trayKey))
+    current = await syncIndex(current)
+  } catch (error) {
+    console.error(error)
+  }
   return current
 }
 

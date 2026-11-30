@@ -5,6 +5,14 @@ import {addBookmark, clearAndType, clickText, hasText, listItems, onboard, showT
 import {startTestServer} from './support/server'
 import {cleanupTemp} from './support/temp'
 
+/** Every record in the stored tray: the page list `tray`, each page under `tray.<n>`. */
+function trayItems(snap: Record<string, unknown>): unknown[] {
+  const pages = Array.isArray(snap.tray) ? (snap.tray as number[]) : []
+  // Each write stays one page, not the whole tray (every tab's page script receives it).
+  for (const n of pages) expect((snap[`tray.${n}`] as unknown[]).length).toBeLessThanOrEqual(25)
+  return pages.flatMap((n) => snap[`tray.${n}`] as unknown[])
+}
+
 describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
   let s: ChromeSession
   let server: Awaited<ReturnType<typeof startTestServer>>
@@ -150,7 +158,7 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await tab.close()
 
     const before = await storageSnapshot(s)
-    const tray = before.tray as unknown[]
+    const tray = trayItems(before)
     expect(tray.length).toBeGreaterThanOrEqual(4)
     expect(JSON.stringify(tray)).not.toMatch(/example|novel|Chapter/)
     expect((await historyUrls(s)).filter((url) => /^http:\/\/([a-z0-9-]+\.)?example\.com\//.test(url))).toEqual([])
@@ -164,7 +172,7 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     expect(titles).not.toContain('js-redirect')
     expect(titles).not.toContain('Free')
     // Merged: the tray is emptied by the background.
-    await waitStorage(s, (snap) => Array.isArray(snap.tray) && snap.tray.length === 0)
+    await waitStorage(s, (snap) => Array.isArray(snap.tray) && trayItems(snap).length === 0)
 
     // Deleting one item, then clearing the rest.
     const [del] = await p.$$('button[aria-label="从历史中删除"]')

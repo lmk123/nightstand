@@ -13,7 +13,7 @@ import {
   type Rule
 } from './rules.ts'
 import {isTrayKey, type TrayKey} from './crypto/tray.ts'
-import {hostOf, normalizeHost} from './url.ts'
+import {hostOf, isNormalizedHost, normalizeHost} from './url.ts'
 
 export interface VaultSettings {
   /**
@@ -324,8 +324,8 @@ function splitEntries(entries: readonly LegacyEntry[]): {rules: Rule[]; bookmark
     bookmarks.set(key, seen ? combineBookmarks(seen, bookmark) : bookmark)
     const paused = e.paused ? ({paused: true} as const) : {}
     const host = hostOf(e.url)
-    if (e.matchMode === 'exact') rules.push({mode: 'exact', url: e.url, createdAt: e.createdAt, ...paused})
-    else if (host) rules.push({mode: 'site', host, createdAt: e.createdAt, ...paused})
+    // No host (not http(s)): nothing could ever match it, and `parseRule` would reject the rule.
+    if (host) rules.push(e.matchMode === 'exact' ? {mode: 'exact', url: e.url, createdAt: e.createdAt, ...paused} : {mode: 'site', host, createdAt: e.createdAt, ...paused})
     for (const extra of e.extraHosts) {
       const h = normalizeHost(extra)
       if (h) rules.push({mode: 'site', host: h, createdAt: e.createdAt, ...paused})
@@ -342,7 +342,9 @@ function pausedFlag(value: Record<string, unknown>): {paused?: true} {
 function parseRule(value: unknown): Rule {
   if (!isRecord(value) || !isFiniteNumber(value.createdAt)) throw new CoreError('invalid-data', 'bad rule')
   if (value.mode === 'site' && isString(value.host)) {
-    const host = normalizeHost(value.host)
+    // Kept as stored when already normalized: normalizing again would drop another
+    // leading `www.` (`www.www.example.com` is stored as `www.example.com`) and widen the rule.
+    const host = isNormalizedHost(value.host) ? value.host : normalizeHost(value.host)
     if (host) return {mode: 'site', host, createdAt: value.createdAt, ...pausedFlag(value)}
   }
   if (value.mode === 'exact' && isString(value.url) && hostOf(value.url)) {

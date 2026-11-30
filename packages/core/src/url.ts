@@ -46,6 +46,15 @@ export function normalizeHost(host: string): string | null {
   return hostname || null
 }
 
+/**
+ * Is `host` something `normalizeHost` returns? Not the same as
+ * `normalizeHost(host) === host`: it drops one leading `www.` per call, so a
+ * normalized `www.example.com` (from `www.www.example.com`) would change.
+ */
+export function isNormalizedHost(host: string): boolean {
+  return host !== '' && (normalizeHost(host) === host || normalizeHost(`www.${host}`) === host)
+}
+
 /** The normalized host of an http(s) URL, or null. */
 export function hostOf(url: string): string | null {
   const parsed = parseHttpUrl(url)

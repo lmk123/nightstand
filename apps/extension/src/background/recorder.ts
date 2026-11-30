@@ -1,6 +1,6 @@
-import {hostOf, isUntitled, sealTrayRecord, trayItemId} from '@nightstand/core'
+import {hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
-import {loadStamp, loadTray, saveTray} from '@/platform/storage'
+import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
 import {getMatcher, isOwnPage} from './cleaner'
 import {titleMayBeCovered} from './cover'
 
@@ -25,13 +25,6 @@ import {titleMayBeCovered} from './cover'
  */
 
 const SETTLE_MS = 1500
-
-/**
- * Most records the tray holds. Past it the oldest go: a vault left locked
- * for very long loses its earliest visits rather than growing storage
- * without bound (a record is under 1 KB).
- */
-const MAX_TRAY_ITEMS = 2000
 
 const timers = new Map<number, ReturnType<typeof setTimeout>>()
 
@@ -87,7 +80,8 @@ async function record(tabId: number): Promise<void> {
   const visit = {url, title, at: same?.at ?? Date.now()}
   lastRecorded.set(tabId, {...visit, navigation})
   const item = await sealTrayRecord(stamp, visit)
-  await trayWrites(async () => saveTray([...(await loadTray()), item].slice(-MAX_TRAY_ITEMS)))
+  // Past `TRAY_MAX_PAGES` the oldest page goes (see core `tray-pages.ts`).
+  await trayWrites(() => appendToTray(item))
 }
 
 function schedule(tabId: number): void {
@@ -104,11 +98,7 @@ function schedule(tabId: number): void {
 /** Drops the records the popup has merged into the vault. */
 export function dropTrayItems(ids: readonly string[]): Promise<void> {
   const done = new Set(ids)
-  return trayWrites(async () => {
-    const items = await loadTray()
-    const rest = items.filter((item) => !done.has(trayItemId(item)))
-    if (rest.length !== items.length) await saveTray(rest)
-  })
+  return trayWrites(() => dropFromTray(done))
 }
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {

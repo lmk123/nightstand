@@ -159,6 +159,7 @@ export default function App() {
     try {
       opened = await catchUpOnUnlock(opened)
     } catch (error) {
+      // It threw before writing anything (see `catchUpOnUnlock`), so `opened` is still what is stored.
       console.error(error)
       try {
         opened = await syncIndex(opened)
@@ -210,8 +211,9 @@ export default function App() {
   ): Promise<{saved: Session; protection: Protection} | null> {
     const current = sessionRef.current
     if (!current) return null
-    const rules = newlyProtectedRules(current.data.rules, change(current.data).rules)
-    const protection = await gatherProtection(rules, moveBookmarks)
+    const changed = change(current.data)
+    const rules = newlyProtectedRules(current.data.rules, changed.rules)
+    const protection = await gatherProtection(rules, changed.bookmarks, moveBookmarks)
     const saved = await update((data) => applyProtection(change(data), protection))
     if (!saved) return null
     await finishProtection(protection)
@@ -237,7 +239,8 @@ export default function App() {
   /**
    * Pausing only takes rules out of the match table. Resuming protects them
    * again like a new rule: what the browser gathered while paused moves into
-   * the vault and is deleted (the button says so), and the address-bar check
+   * the vault and is deleted (the button says so), icons cached for its
+   * bookmarks meanwhile are kept first (see `gatherProtection`), and the address-bar check
    * follows if that protects anything new. Resolves to whether to show it.
    */
   async function setPaused(change: (data: VaultData) => VaultData, resuming: boolean): Promise<boolean> {

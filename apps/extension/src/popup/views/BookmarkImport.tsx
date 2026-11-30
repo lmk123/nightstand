@@ -78,6 +78,8 @@ export function BookmarkImport({
       // and the original is kept, as the site is meant to show normally
       // while paused.
       const keep = new Set<string>()
+      // Of those, the ones imported now (the result says they were); the rest were in the vault already.
+      let pausedImported = 0
       for (const id of selected) {
         const row = byId.get(id)
         if (!row?.url) continue
@@ -86,6 +88,7 @@ export function BookmarkImport({
         else if (coverage === 'paused') keep.add(id)
         if (findBookmark(data.bookmarks, row.url) || findBookmark(fresh, row.url)) continue
         fresh.push(createBookmark({url: row.url, title: row.title}, now))
+        if (coverage === 'paused') pausedImported++
       }
       // Before the caller purges history, which takes the cached icon with it.
       // Several at once: one after another, a big folder takes long enough
@@ -97,7 +100,7 @@ export function BookmarkImport({
       await onImport(next)
       if (removeOriginals) await removeBookmarks([...selected].filter((id) => !keep.has(id)))
       setSelected(new Set())
-      setDone({added: added.length, paused: keep.size})
+      setDone({added: added.length, paused: pausedImported})
     } catch (error) {
       console.error(error)
       setFailed(true)

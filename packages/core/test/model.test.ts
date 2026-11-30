@@ -237,6 +237,25 @@ describe('migrateVaultData', () => {
     expect(isProtected(out, 'https://example.com/y')).toBe(false)
   })
 
+  it('makes no rule for an entry without an http(s) host, so the result opens again', () => {
+    const out = migrateVaultData({
+      version: 4,
+      entries: [legacy('a', 'ftp://example.com/x', {matchMode: 'exact'}), legacy('b', 'file:///notes.txt')]
+    })
+    expect(out.rules).toEqual([])
+    expect(out.bookmarks.map((b) => b.id)).toEqual(['a', 'b'])
+    expect(migrateVaultData(JSON.parse(JSON.stringify(out)))).toEqual(out)
+  })
+
+  it('keeps a stored site host that is already normalized, even with a leading www.', () => {
+    const data = addRule(emptyVaultData(), createRule('www.www.example.com', 'site', NOW))
+    expect(data.rules).toEqual([{mode: 'site', host: 'www.example.com', createdAt: NOW}])
+    expect(migrateVaultData(JSON.parse(JSON.stringify(data))).rules).toEqual(data.rules)
+    // One stored before normalizing still gets normalized.
+    const raw = {...emptyVaultData(), rules: [{mode: 'site', host: 'Example.COM.', createdAt: NOW}]}
+    expect(migrateVaultData(raw).rules).toEqual([{mode: 'site', host: 'example.com', createdAt: NOW}])
+  })
+
   it('upgrades v1–v3 entries (note and tags dropped, icons only from v4)', () => {
     const v1 = {id: 'x', url: 'https://example.com/', title: 'T', matchMode: 'site', createdAt: NOW, openCount: 0, note: 'n', tags: ['t']}
     for (const raw of [
