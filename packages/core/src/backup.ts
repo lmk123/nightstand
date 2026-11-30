@@ -1,6 +1,9 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord} from './guards.ts'
-import {entryKey, entrySiteHosts, type VaultData, type VaultEntry} from './model.ts'
+import {addressKey, combineBookmarks, type Bookmark} from './bookmarks.ts'
+import {historyAsVisits, mergeVisits, pruneHistory} from './history.ts'
+import type {VaultData} from './model.ts'
+import {newlyProtectedRules, normalizeRules, ruleKey, type Rule} from './rules.ts'
 import {migrateStoredVault, type StoredVault} from './storage-format.ts'
 import {openVault, unlockWithPassphrase, unlockWithRecoveryCode} from './crypto/envelope.ts'
 import {looksLikeRecoveryCode} from './crypto/recovery-code.ts'
@@ -72,110 +75,117 @@ export async function openBackup(backup: BackupFile, secret: string): Promise<Va
 }
 
 export interface MergeResult {
-  entries: VaultEntry[]
-  added: number
-  updated: number
-  unchanged: number
-  /**
-   * The added and updated entries, as they are in `entries`, paused ones
-   * included. What the import newly protects is `activeEntries(changed)`.
-   */
-  changed: VaultEntry[]
+  data: VaultData
+  /** Bookmarks added, and current ones a newer imported copy updated. */
+  bookmarks: {added: number; updated: number}
+  /** Rules that weren't in the vault (paused ones included). */
+  rules: {added: number}
+  /** History addresses that weren't in the vault. */
+  history: {added: number}
+  /** The active rules that protect something nothing protected before: to clean now. */
+  newlyProtected: Rule[]
 }
 
-function recency(entry: VaultEntry): number {
-  return Math.max(entry.createdAt, entry.lastOpenedAt ?? 0)
-}
-
-/** Both entries' extra hosts, current ones first, without the entry's own host. */
-function unionHosts(existing: VaultEntry, incoming: VaultEntry): string[] {
-  const own = new Set(entrySiteHosts({...existing, extraHosts: []}))
-  return [...new Set([...existing.extraHosts, ...incoming.extraHosts])].filter((h) => !own.has(h))
+function sameBookmark(a: Bookmark, b: Bookmark): boolean {
+  return (
+    a.id === b.id &&
+    a.url === b.url &&
+    a.title === b.title &&
+    a.createdAt === b.createdAt &&
+    a.openCount === b.openCount &&
+    a.lastOpenedAt === b.lastOpenedAt &&
+    a.icon === b.icon
+  )
 }
 
 /**
- * Merges imported entries into the current ones. Duplicates are matched by
- * `entryKey` (match mode + normalized host or URL); the more recent of the
- * two wins, keeping the current entry's id and the higher open count. Extra
- * hosts are the union of both, so an older copy can still add hosts.
- * An entry stays paused only if both copies are. Imported entries that are
- * new are appended in their original order (paused ones stay paused).
+ * Merges an imported vault into the current one. The current vault's
+ * settings and tray key stay.
+ *
+ * - Rules: the union by scope. A rule in both stays paused only if both
+ *   copies are (a merge never drops protection); a new one keeps its pause.
+ *   Then `normalizeRules`.
+ * - Bookmarks: duplicates are matched by address; the more recently used
+ *   copy gives title and icon (see `combineBookmarks`), the current id stays.
+ *   New ones are appended in their original order.
+ * - History: merged per address and pruned (see `mergeVisits`).
  */
-export function mergeEntries(
-  current: readonly VaultEntry[],
-  incoming: readonly VaultEntry[]
-): MergeResult {
-  const entries = [...current]
-  const indexByKey = new Map<string, number>()
-  entries.forEach((entry, i) => {
-    const key = entryKey(entry)
-    if (key && !indexByKey.has(key)) indexByKey.set(key, i)
+export function mergeVault(current: VaultData, incoming: VaultData, now: number): MergeResult {
+  const ruleIndex = new Map(current.rules.map((r, i) => [ruleKey(r), i]))
+  const rules = [...current.rules]
+  for (const rule of incoming.rules) {
+    const at = ruleIndex.get(ruleKey(rule))
+    if (at === undefined) {
+      ruleIndex.set(ruleKey(rule), rules.length)
+      rules.push(rule)
+      continue
+    }
+    const existing = rules[at]!
+    if (existing.paused && !rule.paused) {
+      const resumed = {...existing}
+      delete resumed.paused
+      rules[at] = resumed
+    }
+  }
+  const mergedRules = normalizeRules(rules)
+  // Counted after `normalizeRules`: an imported rule an active one already covers isn't kept.
+  const addedRules = mergedRules.filter((r) => !current.rules.some((c) => ruleKey(c) === ruleKey(r))).length
+
+  const bookmarks = [...current.bookmarks]
+  const bookmarkIndex = new Map<string, number>()
+  bookmarks.forEach((b, i) => {
+    const key = addressKey(b.url)
+    if (!bookmarkIndex.has(key)) bookmarkIndex.set(key, i)
   })
-  const usedIds = new Set(entries.map((e) => e.id))
+  const usedIds = new Set(bookmarks.map((b) => b.id))
   let added = 0
   let updated = 0
-  let unchanged = 0
-  const changedAt = new Set<number>()
-  for (const entry of incoming) {
-    const key = entryKey(entry)
-    const existingIndex = key ? indexByKey.get(key) : undefined
-    if (existingIndex === undefined) {
-      const id = usedIds.has(entry.id) ? crypto.randomUUID() : entry.id
+  for (const bookmark of incoming.bookmarks) {
+    const key = addressKey(bookmark.url)
+    const at = bookmarkIndex.get(key)
+    if (at === undefined) {
+      const id = usedIds.has(bookmark.id) ? crypto.randomUUID() : bookmark.id
       usedIds.add(id)
-      entries.push({...entry, id})
-      if (key) indexByKey.set(key, entries.length - 1)
-      changedAt.add(entries.length - 1)
+      bookmarkIndex.set(key, bookmarks.length)
+      bookmarks.push({...bookmark, id})
       added++
       continue
     }
-    const existing = entries[existingIndex]!
-    // Edits don't change `createdAt` / `lastOpenedAt`, so recency can't tell
-    // which copy has the newer extra hosts: keep both sides' (a merge never
-    // drops protection).
-    const extraHosts = unionHosts(existing, entry)
-    // Paused only when both copies are, whichever is newer: like extra
-    // hosts, a merge never drops protection.
-    const paused = existing.paused === true && entry.paused === true
-    if (recency(entry) > recency(existing)) {
-      entries[existingIndex] = {
-        ...entry,
-        id: existing.id,
-        extraHosts,
-        openCount: Math.max(existing.openCount, entry.openCount)
-      }
-      // Same host, so the icon still fits; a newer entry without one (saved
-      // where no icon was cached) shouldn't wipe it.
-      const icon = entry.icon ?? existing.icon
-      if (icon !== undefined) entries[existingIndex].icon = icon
-      if (!paused) delete entries[existingIndex].paused
-      changedAt.add(existingIndex)
+    const existing = bookmarks[at]!
+    const combined = combineBookmarks(existing, bookmark)
+    if (!sameBookmark(combined, existing)) {
+      bookmarks[at] = combined
       updated++
-    } else if (extraHosts.length > existing.extraHosts.length || (existing.paused === true) !== paused) {
-      entries[existingIndex] = {...existing, extraHosts}
-      if (!paused) delete entries[existingIndex].paused
-      changedAt.add(existingIndex)
-      updated++
-    } else {
-      unchanged++
     }
   }
-  const changed = [...changedAt].sort((a, b) => a - b).map((i) => entries[i]!)
-  return {entries, added, updated, unchanged, changed}
+
+  const known = new Set(current.history.map((h) => addressKey(h.url)))
+  const history = pruneHistory(mergeVisits(current.history, historyAsVisits(incoming.history)), now)
+  const addedHistory = history.filter((h) => !known.has(addressKey(h.url))).length
+
+  return {
+    data: {...current, rules: mergedRules, bookmarks, history},
+    bookmarks: {added, updated},
+    rules: {added: addedRules},
+    history: {added: addedHistory},
+    newlyProtected: newlyProtectedRules(current.rules, mergedRules)
+  }
 }
 
 /**
- * Unencrypted export. The UI must show a prominent warning before offering
- * this. Icons are left out: they are kilobytes of base64 per entry that a
- * person reading the file has no use for.
+ * Unencrypted export: the rules and bookmarks. The UI must show a prominent
+ * warning before offering this. History and the tray key are left out, and
+ * so are icons: kilobytes of base64 per bookmark that a person reading the
+ * file has no use for.
  */
 export function toPlaintextExport(data: VaultData, now: number): string {
-  const entries = data.entries.map((entry) => {
-    const copy = {...entry}
+  const bookmarks = data.bookmarks.map((bookmark) => {
+    const copy = {...bookmark}
     delete copy.icon
     return copy
   })
   return `${JSON.stringify(
-    {format: 'nightstand-plaintext', version: 1, exportedAt: now, entries},
+    {format: 'nightstand-plaintext', version: 2, exportedAt: now, rules: data.rules, bookmarks},
     null,
     2
   )}\n`

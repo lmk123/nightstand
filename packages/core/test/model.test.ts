@@ -1,337 +1,135 @@
 import {describe, expect, it} from 'vitest'
 import {
-  activeEntries,
-  activeEntriesCoverUrl,
-  addEntry,
-  createEntry,
-  editEntry,
-  entryCoversUrl,
+  addBookmark,
+  addRule,
+  addVisits,
+  clearHistory,
+  createBookmark,
+  createRule,
   emptyVaultData,
-  findDuplicate,
+  generateTrayKey,
+  HISTORY_MAX_AGE_MS,
   isCoreError,
-  isEntryIcon,
-  isUntitled,
-  MAX_ENTRY_ICON_LENGTH,
+  isProtected,
   migrateVaultData,
-  parseExtraHosts,
   recordOpen,
-  removeEntry,
-  overlappingActiveEntries,
-  replaceEntry,
-  resumeWidensScope,
-  scopesOverlap,
-  searchEntries,
-  setEntryIcons,
-  setEntryPaused,
+  removeBookmark,
+  removeHistoryItem,
+  removeRule,
+  removeRuleImpact,
+  replaceBookmark,
+  ruleKey,
+  setBookmarkIcons,
+  setPausedFor,
+  setRulePaused,
   updateSettings,
-  widensScope,
-  type VaultEntry
+  type VaultData
 } from '../src/index.ts'
 
 const NOW = 1_700_000_000_000
 const ICON = 'data:image/png;base64,iVBORw0KGgo='
 
-describe('createEntry', () => {
-  it('normalizes input and fills defaults', () => {
-    const e = createEntry({url: ' example.com/foo '}, NOW, 'id1')
-    expect(e).toEqual({
-      id: 'id1',
-      url: 'https://example.com/foo',
-      title: '',
-      matchMode: 'site',
-      extraHosts: [],
-      createdAt: NOW,
-      openCount: 0
-    })
-  })
-  it('normalizes extra hosts and drops the entry\'s own host in site mode', () => {
-    const e = createEntry({url: 'example.com', extraHosts: ['Video.TWIMG.com', 'https://pay.example.net/x?y=1', 'www.example.com', '*.cdn.test']}, NOW)
-    expect(e.extraHosts).toEqual(['video.twimg.com', 'pay.example.net', 'cdn.test'])
-    const exact = createEntry({url: 'example.com/a', matchMode: 'exact', extraHosts: ['example.com']}, NOW)
-    expect(exact.extraHosts).toEqual(['example.com'])
-  })
-  it('throws invalid-host for an extra host that does not parse', () => {
-    try {
-      createEntry({url: 'example.com', extraHosts: ['ftp://x.test']}, NOW)
-      expect.unreachable()
-    } catch (error) {
-      expect(isCoreError(error, 'invalid-host')).toBe(true)
-    }
-  })
-  it('keeps a given title and exact mode', () => {
-    const e = createEntry({url: 'https://example.org/x', title: ' T ', matchMode: 'exact'}, NOW)
-    expect(e.title).toBe('T')
-    expect(e.matchMode).toBe('exact')
-    expect(e.id).toMatch(/^[0-9a-f-]{36}$/)
-  })
-  it('throws invalid-url', () => {
-    expect(() => createEntry({url: 'ftp://x'}, NOW)).toThrow()
-    try {
-      createEntry({url: ''}, NOW)
-    } catch (error) {
-      expect(isCoreError(error, 'invalid-url')).toBe(true)
-    }
-  })
-})
+/** A v4 entry as older builds stored it. */
+function legacy(id: string, url: string, extra: Record<string, unknown> = {}) {
+  return {id, url, title: '', matchMode: 'site', extraHosts: [], createdAt: NOW, openCount: 0, ...extra}
+}
 
-describe('isUntitled', () => {
-  it('is true for a blank title and for the domain or URL old entries defaulted to', () => {
-    expect(isUntitled(createEntry({url: 'example.com', title: '  '}, NOW))).toBe(true)
-    expect(isUntitled({url: 'https://www.example.com/', title: 'example.com'})).toBe(true)
-    expect(isUntitled({url: 'https://example.com/a?b=1', title: 'https://example.com/a?b=1'})).toBe(true)
-  })
-  it('is false for a real title, even one that mentions the site', () => {
-    expect(isUntitled({url: 'https://example.com/', title: 'Example'})).toBe(false)
-    expect(isUntitled({url: 'https://example.com/', title: 'example.com docs'})).toBe(false)
-  })
-})
-
-describe('parseExtraHosts', () => {
-  it('splits on lines, spaces and commas, de-duplicates and reports what does not parse', () => {
-    expect(parseExtraHosts('a.test\n\n b.test, c.test，a.test\nhttp://D.test:8080/p\nftp://x.test\nhttp://')).toEqual({
-      hosts: ['a.test', 'b.test', 'c.test', 'd.test'],
-      invalid: ['ftp://x.test', 'http://']
-    })
-    expect(parseExtraHosts(['x.test', 'www.y.test'])).toEqual({hosts: ['x.test', 'y.test'], invalid: []})
-    expect(parseExtraHosts('   ')).toEqual({hosts: [], invalid: []})
-  })
-})
-
-describe('editEntry', () => {
-  it('keeps identity and usage stats', () => {
-    const e = {...createEntry({url: 'example.com'}, NOW, 'id1'), openCount: 3, lastOpenedAt: NOW + 5}
-    const edited = editEntry(e, {url: 'example.org', title: 'Org'})
-    expect(edited).toMatchObject({id: 'id1', createdAt: NOW, openCount: 3, lastOpenedAt: NOW + 5, url: 'https://example.org/', title: 'Org', matchMode: 'site'})
-  })
-  it('keeps extra hosts unless the patch replaces them', () => {
-    const e = createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW)
-    expect(editEntry(e, {url: 'example.com'}).extraHosts).toEqual(['cdn.test'])
-    expect(editEntry(e, {url: 'example.com', extraHosts: []}).extraHosts).toEqual([])
-  })
-  it('keeps the icon on the same host and drops it for a new one', () => {
-    const e = {...createEntry({url: 'example.com'}, NOW), icon: ICON}
-    expect(editEntry(e, {url: 'https://example.com/other', title: 'T'}).icon).toBe(ICON)
-    expect(editEntry(e, {url: 'example.com', matchMode: 'exact'}).icon).toBe(ICON)
-    expect(editEntry(e, {url: 'example.org'})).not.toHaveProperty('icon')
-    expect(editEntry(createEntry({url: 'example.com'}, NOW), {url: 'example.com'})).not.toHaveProperty('icon')
-  })
-})
-
-describe('pausing entries', () => {
-  it('pauses and resumes one entry by id without touching the rest', () => {
-    const a = createEntry({url: 'example.com'}, NOW, 'a')
-    const b = createEntry({url: 'example.org'}, NOW, 'b')
-    const data = addEntry(addEntry(emptyVaultData(), a), b)
-    const paused = setEntryPaused(data, 'a', true)
-    expect(paused.entries.find((e) => e.id === 'a')?.paused).toBe(true)
-    expect(paused.entries.find((e) => e.id === 'b')).not.toHaveProperty('paused')
-    expect(data.entries.every((e) => e.paused === undefined)).toBe(true)
-    expect(activeEntries(paused.entries).map((e) => e.id)).toEqual(['b'])
-    const resumed = setEntryPaused(paused, 'a', false)
-    expect(resumed.entries.find((e) => e.id === 'a')).not.toHaveProperty('paused')
-  })
-  it('an edit keeps the entry paused', () => {
-    const e: VaultEntry = {...createEntry({url: 'example.com'}, NOW), paused: true}
-    expect(editEntry(e, {url: 'example.org', title: 'T'}).paused).toBe(true)
-    expect(editEntry(createEntry({url: 'example.com'}, NOW), {url: 'example.com'})).not.toHaveProperty('paused')
-  })
-  it('replacing an entry keeps the paused state the vault has', () => {
-    const a = createEntry({url: 'example.com'}, NOW, 'a')
-    const paused = setEntryPaused(addEntry(emptyVaultData(), a), 'a', true)
-    // A form opened before the pause saves an active copy: it stays paused.
-    expect(replaceEntry(paused, {...a, title: 'T'}).entries[0]).toMatchObject({title: 'T', paused: true})
-    // A form opened before the resume saves a paused copy: it stays active.
-    const resumed = setEntryPaused(paused, 'a', false)
-    expect(replaceEntry(resumed, {...a, title: 'T', paused: true}).entries[0]).not.toHaveProperty('paused')
-  })
-  it('scopesOverlap: shared hosts, subdomains either way, and exact URLs', () => {
-    const site = (url: string, extraHosts: string[] = []) => ({url, matchMode: 'site' as const, extraHosts})
-    const exact = (url: string) => ({url, matchMode: 'exact' as const, extraHosts: []})
-    expect(scopesOverlap(site('https://example.com/'), site('https://mail.example.com/'))).toBe(true)
-    expect(scopesOverlap(site('https://mail.example.com/'), site('https://example.com/'))).toBe(true)
-    expect(scopesOverlap(site('https://example.com/'), site('https://example.org/', ['cdn.example.com']))).toBe(true)
-    expect(scopesOverlap(exact('https://example.com/a'), site('https://example.com/'))).toBe(true)
-    expect(scopesOverlap(site('https://example.com/'), exact('https://example.com/a'))).toBe(true)
-    expect(scopesOverlap(exact('https://example.com/a'), exact('https://example.com/a#x'))).toBe(true)
-    expect(scopesOverlap(exact('https://example.com/a'), exact('https://example.com/b'))).toBe(false)
-    expect(scopesOverlap(site('https://example.com/'), site('https://example.org/'))).toBe(false)
-    expect(scopesOverlap(site('https://a.example.com/'), site('https://b.example.com/'))).toBe(false)
-  })
-  it('overlappingActiveEntries lists the other active entries that still cover it', () => {
-    const whole = createEntry({url: 'example.com'}, NOW, 'whole')
-    const page = createEntry({url: 'https://example.com/a', matchMode: 'exact'}, NOW, 'page')
-    const other = createEntry({url: 'example.org'}, NOW, 'other')
-    const data = [whole, page, other]
-    expect(overlappingActiveEntries(data, 'page').map((e) => e.id)).toEqual(['whole'])
-    expect(overlappingActiveEntries(data, 'whole').map((e) => e.id)).toEqual(['page'])
-    expect(overlappingActiveEntries([whole, {...page, paused: true}, other], 'whole')).toEqual([])
-    expect(overlappingActiveEntries(data, 'missing')).toEqual([])
-  })
-  it('resumeWidensScope: only when no other active entry already covers it all', () => {
-    const whole = createEntry({url: 'example.com'}, NOW, 'whole')
-    const page = createEntry({url: 'https://example.com/a', matchMode: 'exact'}, NOW, 'page')
-    expect(resumeWidensScope([whole, page], 'page')).toBe(false)
-    expect(resumeWidensScope([whole, page], 'whole')).toBe(true)
-    expect(resumeWidensScope([{...whole, paused: true}, page], 'page')).toBe(true)
-    expect(resumeWidensScope([whole, {...page, extraHosts: ['example.org']}], 'page')).toBe(true)
-    expect(resumeWidensScope([whole], 'missing')).toBe(false)
-  })
-  it('activeEntriesCoverUrl skips paused entries', () => {
-    const whole = createEntry({url: 'example.com'}, NOW, 'whole')
-    expect(activeEntriesCoverUrl([whole], 'https://mail.example.com/x')).toBe(true)
-    expect(activeEntriesCoverUrl([{...whole, paused: true}], 'https://example.com/x')).toBe(false)
-    expect(activeEntriesCoverUrl([whole], 'https://example.org/')).toBe(false)
-  })
-  it('round-trips through the payload; any value but true reads as active', () => {
-    const current = createEntry({url: 'example.com'}, NOW, 'x')
-    const paused: VaultEntry = {...current, paused: true}
-    expect(migrateVaultData(JSON.parse(JSON.stringify({version: 4, entries: [paused], settings: {}}))).entries).toEqual([paused])
-    for (const value of [false, 'yes', 1, null]) {
-      expect(migrateVaultData({version: 4, entries: [{...current, paused: value}]}).entries).toEqual([current])
-    }
-  })
-})
-
-describe('setEntryIcons', () => {
-  it('sets valid icons by id and leaves everything else alone', () => {
-    const a = createEntry({url: 'example.com'}, NOW, 'a')
-    const b = createEntry({url: 'example.org'}, NOW, 'b')
-    const data = addEntry(addEntry(emptyVaultData(), a), b)
-    const out = setEntryIcons(data, new Map([['a', ICON], ['b', 'https://example.org/favicon.ico'], ['zz', ICON]]))
-    expect(out.entries.map((e) => e.icon)).toEqual([undefined, ICON])
-    expect(out.entries).toHaveLength(2)
-    expect(data.entries.every((e) => e.icon === undefined)).toBe(true)
-  })
-})
-
-describe('isEntryIcon', () => {
-  it('accepts only bounded base64 image data URLs', () => {
-    expect(isEntryIcon(ICON)).toBe(true)
-    expect(isEntryIcon('data:image/webp;base64,AAAA')).toBe(true)
-    expect(isEntryIcon('data:image/jpeg;base64,AAAA')).toBe(true)
-    for (const bad of [
-      undefined,
-      42,
-      '',
-      'https://example.com/favicon.ico',
-      'data:image/svg+xml;base64,PHN2Zz4=',
-      'data:image/png,raw',
-      'data:image/png;base64,AA AA',
-      'data:text/html;base64,PGI+',
-      `data:image/png;base64,${'A'.repeat(MAX_ENTRY_ICON_LENGTH)}`
-    ]) {
-      expect(isEntryIcon(bad), String(bad).slice(0, 40)).toBe(false)
-    }
-  })
-})
+function vault(): VaultData {
+  let data = emptyVaultData()
+  data = addRule(data, createRule('example.com', 'site', NOW))
+  data = addRule(data, createRule('example.org/a', 'exact', NOW))
+  data = addBookmark(data, createBookmark({url: 'https://example.com/novel/1', title: 'Novel'}, NOW, 'b1'))
+  data = addBookmark(data, createBookmark({url: 'https://blog.example.com/', title: 'Blog'}, NOW, 'b2'))
+  data = addBookmark(data, createBookmark({url: 'https://example.org/a', title: 'A'}, NOW, 'b3'))
+  return addVisits(data, [
+    {url: 'https://example.com/novel/2', title: 'Chapter 2', at: NOW},
+    {url: 'https://example.org/a', title: 'A', at: NOW}
+  ], NOW)
+}
 
 describe('vault operations', () => {
-  it('add / replace / record / remove', () => {
+  it('bookmarks: add / replace / record / icons / remove', () => {
+    let data = vault()
+    expect(data.bookmarks.map((b) => b.id)).toEqual(['b3', 'b2', 'b1'])
+    data = replaceBookmark(data, {...data.bookmarks[0]!, title: 'Renamed'})
+    expect(data.bookmarks[0]?.title).toBe('Renamed')
+    data = recordOpen(data, 'b1', NOW + 5)
+    expect(data.bookmarks.find((b) => b.id === 'b1')).toMatchObject({openCount: 1, lastOpenedAt: NOW + 5})
+    data = setBookmarkIcons(data, new Map([['b1', ICON], ['b2', 'https://evil.test/x.png'], ['nope', ICON]]))
+    expect(data.bookmarks.find((b) => b.id === 'b1')?.icon).toBe(ICON)
+    expect(data.bookmarks.find((b) => b.id === 'b2')).not.toHaveProperty('icon')
+    data = removeBookmark(data, 'b2')
+    expect(data.bookmarks.map((b) => b.id)).toEqual(['b3', 'b1'])
+    // A bookmark going doesn't touch the rules.
+    expect(data.rules).toHaveLength(2)
+  })
+
+  it('a rule going takes the bookmarks and history only it covered', () => {
+    let data = addRule(vault(), createRule('blog.example.com', 'site', NOW))
+    // The subdomain rule is redundant while example.com is active.
+    expect(data.rules.map(ruleKey)).toEqual(['exact:example.org/a', 'site:example.com'])
+    data = setRulePaused(data, 'site:example.com', true)
+    data = addRule(data, createRule('blog.example.com', 'site', NOW))
+    const impact = removeRuleImpact(data, 'site:example.com')
+    // blog.example.com is still covered by its own rule.
+    expect(impact.bookmarks.map((b) => b.id)).toEqual(['b1'])
+    expect(impact.history.map((h) => h.url)).toEqual(['https://example.com/novel/2'])
+    data = removeRule(data, 'site:example.com')
+    expect(data.bookmarks.map((b) => b.id)).toEqual(['b3', 'b2'])
+    expect(data.history.map((h) => h.url)).toEqual(['https://example.org/a'])
+    expect(data.rules.map(ruleKey)).toEqual(['site:blog.example.com', 'exact:example.org/a'])
+    expect(removeRuleImpact(data, 'site:nothing.test')).toEqual({bookmarks: [], history: []})
+  })
+
+  it('pausing from a bookmark pauses every rule covering it, and resuming resumes them', () => {
     let data = emptyVaultData()
-    const a = createEntry({url: 'example.com'}, NOW, 'a')
-    const b = createEntry({url: 'example.org'}, NOW, 'b')
-    data = addEntry(addEntry(data, a), b)
-    expect(data.entries.map((e) => e.id)).toEqual(['b', 'a'])
-    data = recordOpen(data, 'a', NOW + 1)
-    expect(data.entries[1]).toMatchObject({openCount: 1, lastOpenedAt: NOW + 1})
-    data = replaceEntry(data, {...b, title: 'B'})
-    expect(data.entries[0]?.title).toBe('B')
-    data = removeEntry(data, 'b')
-    expect(data.entries.map((e) => e.id)).toEqual(['a'])
-    data = updateSettings(data, {skipSaveNotice: true})
-    expect(data.settings.skipSaveNotice).toBe(true)
+    data = addRule(data, createRule('example.com', 'site', NOW))
+    data = setRulePaused(data, 'site:example.com', true)
+    data = addRule(data, createRule('example.com/page', 'exact', NOW))
+    data = setRulePaused(data, 'site:example.com', false)
+    // Resuming the site made the exact rule redundant.
+    expect(data.rules.map(ruleKey)).toEqual(['site:example.com'])
+    data = addRule(data, createRule('cdn.example.net', 'site', NOW))
+    data = setPausedFor(data, 'https://www.example.com/x', true)
+    expect(isProtected(data, 'https://example.com/')).toBe(false)
+    expect(isProtected(data, 'https://cdn.example.net/')).toBe(true)
+    data = setPausedFor(data, 'https://example.com/y', false)
+    expect(isProtected(data, 'https://example.com/')).toBe(true)
   })
-  it('findDuplicate uses normalized identity per match mode', () => {
-    const entries = [
-      createEntry({url: 'https://www.example.com/a'}, NOW, 'site'),
-      createEntry({url: 'https://example.org/p?q=1#x', matchMode: 'exact'}, NOW, 'exact')
-    ]
-    expect(findDuplicate(entries, {url: 'http://EXAMPLE.com/other', matchMode: 'site'})?.id).toBe('site')
-    expect(findDuplicate(entries, {url: 'https://example.com/a', matchMode: 'exact'})).toBeUndefined()
-    expect(findDuplicate(entries, {url: 'https://example.org/p?q=1', matchMode: 'exact'})?.id).toBe('exact')
-    expect(findDuplicate(entries, {url: 'https://example.org/p/?q=1', matchMode: 'exact'})?.id).toBe('exact')
-    expect(findDuplicate(entries, {url: 'https://example.com/', matchMode: 'site'}, 'site')).toBeUndefined()
-  })
-  it('searchEntries matches title and url; all terms must match', () => {
-    const entries = [
-      createEntry({url: 'example.com', title: 'Alpha work'}, NOW, '1'),
-      createEntry({url: 'example.org', title: 'Beta reading'}, NOW, '2')
-    ]
-    expect(searchEntries(entries, '').map((e) => e.id)).toEqual(['1', '2'])
-    expect(searchEntries(entries, 'ALPHA').map((e) => e.id)).toEqual(['1'])
-    expect(searchEntries(entries, 'org').map((e) => e.id)).toEqual(['2'])
-    expect(searchEntries(entries, 'reading beta').map((e) => e.id)).toEqual(['2'])
-    expect(searchEntries(entries, 'work beta')).toEqual([])
-  })
-  it('searchEntries also matches extra hosts', () => {
-    const entries = [createEntry({url: 'example.com', extraHosts: ['video.cdn.test']}, NOW, '1')]
-    expect(searchEntries(entries, 'cdn').map((e) => e.id)).toEqual(['1'])
-  })
-})
 
-describe('widensScope', () => {
-  it('is true for a new entry, a new site / URL / mode, or an added extra host', () => {
-    const e = createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x')
-    expect(widensScope(undefined, e)).toBe(true)
-    expect(widensScope(e, editEntry(e, {url: 'example.org'}))).toBe(true)
-    expect(widensScope(e, editEntry(e, {url: 'example.org/a', matchMode: 'exact'}))).toBe(true)
-    expect(widensScope(e, editEntry(e, {url: 'example.com', extraHosts: ['cdn.test', 'pay.test']}))).toBe(true)
-  })
-  it('is true when an exact URL becomes a site, another URL, or a parent site', () => {
-    const exact = createEntry({url: 'example.com/a', matchMode: 'exact'}, NOW, 'x')
-    expect(widensScope(exact, editEntry(exact, {url: 'example.com/a', matchMode: 'site'}))).toBe(true)
-    expect(widensScope(exact, editEntry(exact, {url: 'example.com/b'}))).toBe(true)
-    const sub = createEntry({url: 'mail.example.com'}, NOW, 'y')
-    expect(widensScope(sub, editEntry(sub, {url: 'example.com'}))).toBe(true)
-  })
-  it('is false when only the title changes or extra hosts are removed', () => {
-    const e = createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x')
-    expect(widensScope(e, editEntry(e, {url: 'https://www.example.com/other', title: 'New'}))).toBe(false)
-    expect(widensScope(e, editEntry(e, {url: 'example.com', extraHosts: []}))).toBe(false)
-  })
-  it('is false when the scope narrows to pages already protected', () => {
-    const e = createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x')
-    expect(widensScope(e, editEntry(e, {url: 'example.com/a', matchMode: 'exact'}))).toBe(false)
-    expect(widensScope(e, editEntry(e, {url: 'cdn.test/page', matchMode: 'exact', extraHosts: []}))).toBe(false)
-    expect(widensScope(e, editEntry(e, {url: 'mail.example.com', extraHosts: ['img.cdn.test']}))).toBe(false)
-    const exact = createEntry({url: 'https://example.com/a', matchMode: 'exact'}, NOW, 'y')
-    expect(widensScope(exact, editEntry(exact, {url: 'https://example.com/a', title: 'New'}))).toBe(false)
-  })
-})
-
-describe('entryCoversUrl', () => {
-  it('site entries cover the host and subdomains on label boundaries', () => {
-    const site = createEntry({url: 'www.example.com'}, NOW)
-    expect(entryCoversUrl(site, 'https://a.example.com/x')).toBe(true)
-    expect(entryCoversUrl(site, 'http://EXAMPLE.com:8080/')).toBe(true)
-    expect(entryCoversUrl(site, 'https://evil-example.com/')).toBe(false)
-    expect(entryCoversUrl(site, 'chrome://bookmarks')).toBe(false)
-  })
-  it('exact entries cover only the same normalized address', () => {
-    const exact = createEntry({url: 'https://example.org/p?q=1', matchMode: 'exact'}, NOW)
-    expect(entryCoversUrl(exact, 'http://www.example.org/p?q=1#h')).toBe(true)
-    expect(entryCoversUrl(exact, 'https://example.org/p')).toBe(false)
-    expect(entryCoversUrl(exact, 'https://example.org/p/?q=1')).toBe(true)
-  })
-  it('extra hosts cover themselves and their subdomains in either mode', () => {
-    for (const matchMode of ['site', 'exact'] as const) {
-      const e = createEntry({url: 'https://example.org/p', matchMode, extraHosts: ['twimg.com', 'pay.example.net']}, NOW)
-      expect(entryCoversUrl(e, 'https://video.twimg.com/v.mp4')).toBe(true)
-      expect(entryCoversUrl(e, 'http://www.pay.example.net/checkout?o=1')).toBe(true)
-      expect(entryCoversUrl(e, 'https://example.net/')).toBe(false)
-      expect(entryCoversUrl(e, 'https://evil-twimg.com/')).toBe(false)
-      expect(entryCoversUrl(e, 'https://example.org/other')).toBe(matchMode === 'site')
-    }
+  it('history: visits merge per address, prune with age, and can be removed or cleared', () => {
+    let data = vault()
+    data = addVisits(data, [{url: 'https://example.com/novel/3', title: 'Chapter 3', at: NOW + 10}], NOW + 10)
+    expect(data.history.map((h) => h.title)).toEqual(['Chapter 3', 'Chapter 2', 'A'])
+    data = addVisits(data, [], NOW + HISTORY_MAX_AGE_MS + 5)
+    expect(data.history.map((h) => h.title)).toEqual(['Chapter 3'])
+    data = removeHistoryItem(addVisits(data, [{url: 'https://example.org/a', title: 'A', at: NOW + 20}], NOW + 20), 'https://example.org/a#frag')
+    expect(data.history.map((h) => h.title)).toEqual(['Chapter 3'])
+    expect(clearHistory(data).history).toEqual([])
   })
 })
 
 describe('migrateVaultData', () => {
-  it('accepts a valid payload and drops unknown settings', () => {
-    const data = {...emptyVaultData(), entries: [createEntry({url: 'example.com'}, NOW, 'x')]}
+  it('round-trips a v5 payload and drops unknown settings', async () => {
+    const data = {...updateSettings(vault(), {skipSaveNotice: true}), trayKey: await generateTrayKey()}
+    data.rules = data.rules.map((r) => (r.mode === 'exact' ? {...r, paused: true} : r))
     expect(migrateVaultData(JSON.parse(JSON.stringify(data)))).toEqual(data)
-    expect(migrateVaultData({version: 1, entries: [], settings: {extra: 1}}).settings).toEqual({})
+    expect(migrateVaultData({...emptyVaultData(), settings: {extra: 1}}).settings).toEqual({})
     expect(migrateVaultData({version: 1, entries: []}).settings).toEqual({})
   })
+
+  it('drops a malformed tray key, icon or pause instead of failing', () => {
+    const data = vault()
+    const raw = JSON.parse(JSON.stringify(data))
+    raw.trayKey = {x: 'AA', y: 'AA', d: 'AA'}
+    raw.bookmarks[0].icon = 'https://example.com/favicon.ico'
+    raw.rules[0].paused = 'yes'
+    const out = migrateVaultData(raw)
+    expect(out).not.toHaveProperty('trayKey')
+    expect(out.bookmarks[0]).not.toHaveProperty('icon')
+    expect(out.rules[0]).not.toHaveProperty('paused')
+  })
+
   it('drops the retired open-mode setting from older payloads', () => {
     for (const openMode of ['current', 'newTab', 'incognito', 'teleport']) {
       for (const version of [1, 4]) {
@@ -340,65 +138,110 @@ describe('migrateVaultData', () => {
       }
     }
   })
-  it('upgrades v1 entries with empty extra hosts and drops note / tags; v2 entries must carry extra hosts', () => {
-    const current = createEntry({url: 'example.com'}, NOW, 'x')
-    const v1Entry: Record<string, unknown> = {...current, note: 'n', tags: ['t']}
-    delete v1Entry.extraHosts
-    expect(migrateVaultData({version: 1, entries: [v1Entry]})).toEqual({
+
+  it('splits each v4 entry into a bookmark and a rule, extra hosts into rules of their own', () => {
+    const out = migrateVaultData({
       version: 4,
-      entries: [current],
-      settings: {}
+      entries: [
+        legacy('a', 'https://example.com/novel', {title: 'Novel', extraHosts: ['cdn.example.net'], icon: ICON, lastOpenedAt: NOW + 1, openCount: 3}),
+        legacy('b', 'https://example.org/page?q=1', {matchMode: 'exact', title: 'Page'})
+      ]
     })
-    expect(() => migrateVaultData({version: 1, entries: [{...v1Entry, tags: undefined}]})).toThrow()
-    expect(() => migrateVaultData({version: 2, entries: [v1Entry]})).toThrow()
-    expect(() => migrateVaultData({version: 2, entries: [{...v1Entry, extraHosts: [1]}]})).toThrow()
+    expect(out.version).toBe(5)
+    expect(out.bookmarks).toEqual([
+      {id: 'a', url: 'https://example.com/novel', title: 'Novel', createdAt: NOW, openCount: 3, lastOpenedAt: NOW + 1, icon: ICON},
+      {id: 'b', url: 'https://example.org/page?q=1', title: 'Page', createdAt: NOW, openCount: 0}
+    ])
+    expect(out.rules).toEqual([
+      {mode: 'site', host: 'example.com', createdAt: NOW},
+      {mode: 'site', host: 'cdn.example.net', createdAt: NOW},
+      {mode: 'exact', url: 'https://example.org/page?q=1', createdAt: NOW}
+    ])
+    expect(out.history).toEqual([])
+    expect(out).not.toHaveProperty('trayKey')
   })
-  it('upgrades v2 entries by dropping note and tags', () => {
-    const current = {...createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x'), lastOpenedAt: NOW + 1}
-    const v2Entry = {...current, note: 'n', tags: ['a', 'b']}
-    const out = migrateVaultData({version: 2, entries: [v2Entry]})
-    expect(out.version).toBe(4)
-    expect(out.entries).toEqual([current])
-    expect(out.entries[0]).not.toHaveProperty('note')
-    expect(out.entries[0]).not.toHaveProperty('tags')
-    expect(() => migrateVaultData({version: 2, entries: [{...current}]})).toThrow()
+
+  it('merges duplicates without narrowing what is protected; paused only when every source was', () => {
+    const out = migrateVaultData({
+      version: 4,
+      entries: [
+        // The same address saved as a site entry and as an exact entry.
+        legacy('a', 'https://example.com/', {title: 'Old', openCount: 5, createdAt: NOW - 10}),
+        legacy('b', 'https://www.example.com', {matchMode: 'exact', title: 'New', lastOpenedAt: NOW + 9, icon: ICON}),
+        // A paused entry whose extra host an active entry shares.
+        legacy('c', 'https://example.net/', {paused: true, extraHosts: ['cdn.test']}),
+        legacy('d', 'https://example.info/', {extraHosts: ['cdn.test', 'video.cdn.test']}),
+        // Paused everywhere: stays paused.
+        legacy('e', 'https://example.edu/', {paused: true}),
+        legacy('f', 'https://example.edu/x', {paused: true})
+      ]
+    })
+    expect(out.bookmarks.map((b) => b.id)).toEqual(['a', 'c', 'd', 'e', 'f'])
+    expect(out.bookmarks[0]).toEqual({
+      id: 'a',
+      url: 'https://www.example.com',
+      title: 'New',
+      createdAt: NOW - 10,
+      openCount: 5,
+      lastOpenedAt: NOW + 9,
+      icon: ICON
+    })
+    expect(out.rules).toEqual([
+      {mode: 'site', host: 'example.com', createdAt: NOW - 10},
+      {mode: 'site', host: 'example.net', createdAt: NOW, paused: true},
+      {mode: 'site', host: 'cdn.test', createdAt: NOW},
+      {mode: 'site', host: 'example.info', createdAt: NOW},
+      {mode: 'site', host: 'example.edu', createdAt: NOW, paused: true}
+    ])
+    // Migrating the result again changes nothing.
+    expect(migrateVaultData(JSON.parse(JSON.stringify(out)))).toEqual(out)
   })
-  it('upgrades v3 entries without icons; v4 keeps valid icons and drops the rest', () => {
-    const current = {...createEntry({url: 'example.com', extraHosts: ['cdn.test']}, NOW, 'x'), lastOpenedAt: NOW + 1}
-    const v3 = migrateVaultData({version: 3, entries: [{...current, icon: ICON}]})
-    expect(v3.version).toBe(4)
-    expect(v3.entries).toEqual([current])
-    const withIcon = {...current, icon: ICON}
-    expect(migrateVaultData({version: 4, entries: [withIcon]}).entries).toEqual([withIcon])
-    for (const icon of ['https://example.com/favicon.ico', 'data:image/svg+xml;base64,PHN2Zz4=']) {
-      expect(migrateVaultData({version: 4, entries: [{...current, icon}]}).entries).toEqual([current])
+
+  it('keeps an active exact rule under a paused site rule', () => {
+    const out = migrateVaultData({
+      version: 4,
+      entries: [legacy('a', 'https://example.com/', {paused: true}), legacy('b', 'https://example.com/x', {matchMode: 'exact'})]
+    })
+    expect(out.rules.map(ruleKey)).toEqual(['site:example.com', 'exact:example.com/x'])
+    expect(isProtected(out, 'https://example.com/x')).toBe(true)
+    expect(isProtected(out, 'https://example.com/y')).toBe(false)
+  })
+
+  it('upgrades v1–v3 entries (note and tags dropped, icons only from v4)', () => {
+    const v1 = {id: 'x', url: 'https://example.com/', title: 'T', matchMode: 'site', createdAt: NOW, openCount: 0, note: 'n', tags: ['t']}
+    for (const raw of [
+      {version: 1, entries: [v1]},
+      {version: 2, entries: [{...v1, extraHosts: []}]},
+      {version: 3, entries: [{...legacy('x', 'https://example.com/'), title: 'T', icon: ICON}]}
+    ]) {
+      const out = migrateVaultData(raw)
+      expect(out.bookmarks).toEqual([{id: 'x', url: 'https://example.com/', title: 'T', createdAt: NOW, openCount: 0}])
+      expect(out.rules).toEqual([{mode: 'site', host: 'example.com', createdAt: NOW}])
     }
-    expect(() => migrateVaultData({version: 4, entries: [{...current, icon: 1}]})).toThrow()
-    expect(() => migrateVaultData({version: 4, entries: [{...current, extraHosts: undefined}]})).toThrow()
+    expect(() => migrateVaultData({version: 1, entries: [{...v1, tags: undefined}]})).toThrow()
+    expect(() => migrateVaultData({version: 2, entries: [v1]})).toThrow()
+    expect(() => migrateVaultData({version: 4, entries: [{...legacy('x', 'https://example.com/'), icon: 1}]})).toThrow()
   })
-  it('keeps the optional save-notice flag only when it is a boolean', () => {
-    const data = updateSettings(emptyVaultData(), {skipSaveNotice: true})
-    expect(migrateVaultData(JSON.parse(JSON.stringify(data))).settings).toEqual({skipSaveNotice: true})
-    expect(migrateVaultData({version: 1, entries: [], settings: {skipSaveNotice: 'yes'}}).settings).toEqual({})
-    expect(emptyVaultData().settings).not.toHaveProperty('skipSaveNotice')
+
+  it('keeps each optional setting only when it is a boolean', () => {
+    for (const key of ['skipSaveNotice', 'skipSaveCheck', 'skipCoverNotice'] as const) {
+      const data = updateSettings(emptyVaultData(), {[key]: true})
+      expect(migrateVaultData(JSON.parse(JSON.stringify(data))).settings).toEqual({[key]: true})
+      expect(migrateVaultData({...emptyVaultData(), settings: {[key]: 'yes'}}).settings).toEqual({})
+      expect(emptyVaultData().settings).not.toHaveProperty(key)
+    }
   })
-  it('keeps the optional save-check flag only when it is a boolean', () => {
-    const data = updateSettings(emptyVaultData(), {skipSaveCheck: true})
-    expect(migrateVaultData(JSON.parse(JSON.stringify(data))).settings).toEqual({skipSaveCheck: true})
-    expect(migrateVaultData({version: 4, entries: [], settings: {skipSaveCheck: 1}}).settings).toEqual({})
-    expect(emptyVaultData().settings).not.toHaveProperty('skipSaveCheck')
-  })
-  it('keeps the optional cover-notice flag only when it is a boolean', () => {
-    const data = updateSettings(emptyVaultData(), {skipCoverNotice: true})
-    expect(migrateVaultData(JSON.parse(JSON.stringify(data))).settings).toEqual({skipCoverNotice: true})
-    expect(migrateVaultData({version: 4, entries: [], settings: {skipCoverNotice: 'no'}}).settings).toEqual({})
-    expect(emptyVaultData().settings).not.toHaveProperty('skipCoverNotice')
-  })
+
   it('rejects malformed payloads and unknown versions', () => {
     const cases: [unknown, string][] = [
       [null, 'invalid-data'],
       [{version: 1, entries: [{id: 1}]}, 'invalid-data'],
       [{version: 1, entries: 'x'}, 'invalid-data'],
+      [{...emptyVaultData(), rules: [{mode: 'site', host: '', createdAt: 1}]}, 'invalid-data'],
+      [{...emptyVaultData(), rules: [{mode: 'exact', url: 'ftp://x.test/', createdAt: 1}]}, 'invalid-data'],
+      [{...emptyVaultData(), bookmarks: [{id: 'x'}]}, 'invalid-data'],
+      [{...emptyVaultData(), history: [{url: 'https://x.test/', title: '', lastVisitedAt: 'now', visitCount: 1}]}, 'invalid-data'],
+      [{...emptyVaultData(), history: undefined}, 'invalid-data'],
       [{version: 99, entries: []}, 'unsupported-version']
     ]
     for (const [raw, code] of cases) {
