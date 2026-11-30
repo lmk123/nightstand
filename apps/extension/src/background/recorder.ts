@@ -1,8 +1,9 @@
 import {addressKey, hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
+import {t} from '@/platform/i18n'
 import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
 import {getMatcher, isOwnPage} from './cleaner'
-import {titleMayBeCovered} from './cover'
+import {askPageTitle, titleMayBeCovered} from './cover'
 
 /**
  * Keeps the vault's history while it is locked: each protected page a tab
@@ -15,7 +16,14 @@ import {titleMayBeCovered} from './cover'
  * server redirect ended, and its title arrives with tab updates (a visit
  * usually has none yet). A tab must stay on an address for `SETTLE_MS`
  * before it is recorded, which leaves out pages a script redirects away from
- * at once. Incognito tabs are never recorded.
+ * at once. It needn't have finished loading (images can take long): a page
+ * still loading is recorded once it has a title, and at `complete` without.
+ * Incognito tabs are never recorded.
+ *
+ * A covered tab carries the cover's neutral title, so the page's own comes
+ * from its page script (`askPageTitle`). A covered page that sets its title
+ * by script well after loading, never shown, can still go without one: the
+ * cover masks it again before the tab reports it.
  *
  * One record per navigation (a new document, a reload, a new address; not
  * a fragment change, see `startsVisit`): a page that changes its title later
@@ -51,6 +59,13 @@ const lastRecorded = new Map<number, Recorded>()
 /** Each tab's address as of its last update (in memory only). */
 const addresses = new Map<number, string>()
 
+/**
+ * Per tab, the navigation whose address the tab has committed to (its URL
+ * update came). Before that a loading tab still has the last page's address
+ * and title (in memory only).
+ */
+const committed = new Map<number, number>()
+
 /** Every write of the tray goes through here: the popup never writes it. */
 const trayWrites = serialQueue()
 
@@ -61,13 +76,29 @@ function realTitle(url: string, title: string | undefined): string {
   return text
 }
 
+/**
+ * The page's title as the tab shows it, or, when the tab may carry the
+ * cover's neutral title instead, as its page script knows it. An answer from
+ * a page at another address (the tab moved on meanwhile) counts as none.
+ * With no page script to ask (a PDF, one cut off by an update), the tab's
+ * title goes, unless it is the cover's.
+ */
+async function pageTitle(tabId: number, url: string, tabTitle: string | undefined): Promise<string> {
+  if (!(await titleMayBeCovered(tabId))) return tabTitle ?? ''
+  const reply = await askPageTitle(tabId)
+  if (!reply) return tabTitle === t('coverTitle') ? '' : (tabTitle ?? '')
+  return addressKey(reply.url) === addressKey(url) ? reply.title : ''
+}
+
 async function record(tabId: number): Promise<void> {
   // Read before the tab: a navigation after this is recorded by its own update.
   const navigation = navigations.get(tabId)
   if (navigation === undefined) return
   const tab = await chrome.tabs.get(tabId).catch(() => undefined)
-  // Still loading: its `complete` update schedules it again.
-  if (!tab || tab.incognito || tab.status === 'loading') return
+  if (!tab || tab.incognito) return
+  const loading = tab.status === 'loading'
+  // Not on the new page yet: its URL update (or `complete`) schedules it again.
+  if (loading && committed.get(tabId) !== navigation) return
   const url = tab.url
   if (!url || isOwnPage(url) || !hostOf(url)) return
   const matcher = await getMatcher()
@@ -75,8 +106,9 @@ async function record(tabId: number): Promise<void> {
   const stamp = await loadStamp()
   // No key yet (a vault from an older build not unlocked since): nothing to seal with.
   if (!stamp) return
-  // While covered the tab carries the cover's neutral title, not the page's.
-  const title = (await titleMayBeCovered(tabId)) ? '' : realTitle(url, tab.title)
+  const title = realTitle(url, await pageTitle(tabId, url, tab.title))
+  // No title yet: a title update or `complete` schedules it again.
+  if (loading && !title) return
   const last = lastRecorded.get(tabId)
   const same = last?.navigation === navigation ? last : undefined
   // Same navigation: only a title for a visit recorded without one.
@@ -121,7 +153,10 @@ function startsVisit(tabId: number, change: chrome.tabs.OnUpdatedInfo): boolean 
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (startsVisit(tabId, change)) navigations.set(tabId, (navigations.get(tabId) ?? 0) + 1)
-  if (change.url !== undefined) addresses.set(tabId, change.url)
+  if (change.url !== undefined) {
+    addresses.set(tabId, change.url)
+    committed.set(tabId, navigations.get(tabId) ?? 0)
+  }
   if (change.status === 'complete' || change.url !== undefined) schedule(tabId)
   // A title alone never pushes back a pending record: a page whose title
   // keeps changing (an unread count blinking) would never be recorded. With
@@ -141,4 +176,5 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   lastRecorded.delete(tabId)
   navigations.delete(tabId)
   addresses.delete(tabId)
+  committed.delete(tabId)
 })

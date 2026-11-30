@@ -1,6 +1,6 @@
 import {parsePrefs, type Prefs} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
-import type {PageNotice, PageReply, PageRequest} from '@/platform/messages'
+import {isPageTitleReply, type PageNotice, type PageReply, type PageRequest, type PageTitleReply} from '@/platform/messages'
 import {loadPrefs, STORAGE_KEYS} from '@/platform/storage'
 import {cached} from './cached'
 import {getMatcher, invalidateMatcher, isProtectedTab} from './cleaner'
@@ -85,13 +85,23 @@ async function covers(url: string | undefined): Promise<boolean> {
 /**
  * May this tab's title be the cover's neutral one rather than the page's?
  * Covering is on and the user hasn't shown the tab (it may be covered
- * already, or about to be). For the history recorder, which then keeps no
- * title.
+ * already, or about to be). For the history recorder, which then asks the
+ * page script for the page's own (`askPageTitle`).
  */
 export async function titleMayBeCovered(tabId: number): Promise<boolean> {
   if (!(await getPrefs()).cover) return false
   const state = await serial(async () => (mirror ??= await readTabs())[tabId])
   return state !== 'shown'
+}
+
+/**
+ * The page's own title and address, from its page script (covered or not);
+ * undefined when there is none to ask (cut off by an update, a PDF).
+ */
+export async function askPageTitle(tabId: number): Promise<PageTitleReply | undefined> {
+  const notice: PageNotice = {type: 'title'}
+  const reply: unknown = await chrome.tabs.sendMessage(tabId, notice, {frameId: 0}).catch(() => undefined)
+  return isPageTitleReply(reply) ? reply : undefined
 }
 
 /** Muting goes with the cover: with covering off, no page is ever shown, so it would never be undone. */

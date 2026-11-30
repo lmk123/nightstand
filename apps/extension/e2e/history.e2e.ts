@@ -217,6 +217,21 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('records a page still loading as soon as it has a title', async () => {
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/slow?title=Slow%20chapter&delay=8000', {waitUntil: 'domcontentloaded'})
+    await sleep(3000)
+    expect(await tab.evaluate(() => document.readyState)).not.toBe('complete')
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Slow chapter')
+    await p.close()
+  })
+
   it("never leaves the extension's own pages in history", async () => {
     const urls = await historyUrls(s)
     expect(urls.filter((u) => u.startsWith('chrome-extension://'))).toEqual([])
