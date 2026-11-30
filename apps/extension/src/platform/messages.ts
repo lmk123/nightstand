@@ -7,8 +7,8 @@ export type BackgroundRequest =
   /** Delete existing history for newly protected sites / exact URLs. */
   | {type: 'purge'; hosts: string[]; urls: string[]}
   /**
-   * The popup merged these tray records (by `trayItemId`) into the vault:
-   * drop them. Only the background writes the tray, so this can't race its
+   * Drop these tray records (by `trayItemId`): the popup merged them into
+   * the vault, or the user deleted the history they hold. Only the background writes the tray, so this can't race its
    * appends. A request that never arrives leaves them in the tray; the
    * vault's `trayMerged` keeps the next unlock from merging them again.
    */

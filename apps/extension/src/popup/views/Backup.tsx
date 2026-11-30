@@ -31,13 +31,20 @@ import type {Session} from '../session'
  * and pasted text on Firefox, where the file picker closes the popup. Never
  * an extension tab.
  */
+/** What an import moved out of the browser: history pages and bookmarks of the sites it newly protects. */
+export interface Moved {
+  history: number
+  bookmarks: number
+}
+
 export function Backup({
   session,
   onImported,
   onBack
 }: {
   session: Session
-  onImported: (merged: MergeResult) => Promise<void>
+  /** Resolves to what protecting the newly protected sites moved out of the browser (see `protect.ts`). */
+  onImported: (merged: MergeResult) => Promise<Moved>
   onBack: () => void
 }) {
   const [confirmPlain, setConfirmPlain] = useState(false)
@@ -45,7 +52,7 @@ export function Backup({
   const [pasted, setPasted] = useState('')
   const [secret, setSecret] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<MergeResult | null>(null)
+  const [result, setResult] = useState<{merged: MergeResult; moved: Moved} | null>(null)
   const [busy, setBusy] = useState(false)
   const [fileName, setFileName] = useState<string | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -95,8 +102,9 @@ export function Backup({
         if (current()) setError(isCoreError(e, 'unsupported-version') ? t('errBackupNewer') : t('errBackupInvalid'))
         return
       }
+      let moved: Moved
       try {
-        await onImported(merged)
+        moved = await onImported(merged)
       } catch (e) {
         // The backup is fine; writing the merged vault failed.
         console.error(e)
@@ -104,7 +112,7 @@ export function Backup({
         return
       }
       // Imported either way; only the form still belongs to this backup if no new one replaced it.
-      setResult(merged)
+      setResult({merged, moved})
       if (!current()) return
       setBackup(null)
       setSecret('')
@@ -214,15 +222,21 @@ export function Backup({
             )}
             {error && <p className="text-destructive text-xs">{error}</p>}
             {result && (
-              <p className="bg-accent text-accent-foreground rounded-[10px] p-2.5 text-xs">
-                {t(
-                  'backupImported',
-                  String(result.bookmarks.added),
-                  String(result.bookmarks.updated),
-                  String(result.rules.added),
-                  String(result.history.added)
+              <div className="bg-accent text-accent-foreground grid grid-cols-1 gap-1.5 rounded-[10px] p-2.5 text-xs">
+                <p>
+                  {t(
+                    'backupImported',
+                    String(result.merged.bookmarks.added),
+                    String(result.merged.bookmarks.updated),
+                    String(result.merged.rules.added),
+                    String(result.merged.history.added)
+                  )}
+                </p>
+                {/* Browser bookmarks deleted are worth saying: they vanish from the bookmarks bar. */}
+                {(result.moved.history > 0 || result.moved.bookmarks > 0) && (
+                  <p>{t('backupMovedFromBrowser', String(result.moved.history), String(result.moved.bookmarks))}</p>
                 )}
-              </p>
+              </div>
             )}
           </div>
         </section>

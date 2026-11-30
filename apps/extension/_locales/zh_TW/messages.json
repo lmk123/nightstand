@@ -560,6 +560,19 @@
       }
     }
   },
+  "backupMovedFromBrowser": {
+    "message": "新保護的網站已有 $HISTORY$ 個網頁的瀏覽記錄和 $BOOKMARKS$ 個書籤移進 Nightstand、從瀏覽器刪除。",
+    "placeholders": {
+      "history": {
+        "content": "$1",
+        "example": "12"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
   "errBackupInvalid": {
     "message": "這不是有效的 Nightstand 備份，或檔案已損毀。"
   },

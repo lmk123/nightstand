@@ -185,6 +185,38 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('records a page whose title keeps changing, once; a fragment change is the same visit', async () => {
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/blink-title?title=Blinking')
+    await sleep(4000)
+    await tab.goto('http://example.com/novel/9?title=Chapter%209')
+    await sleep(2500)
+    await tab.evaluate(() => void (location.hash = 'a'))
+    await sleep(2500)
+    await tab.evaluate(() => void (location.hash = 'b'))
+    await sleep(2500)
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(2)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Blinking')
+    expect((await listItems(p)).join('\n')).toContain('Chapter 9')
+
+    // Sealed while unlocked, after unlocking read the tray: clearing the history drops it from the tray too.
+    const late = await s.browser.newPage()
+    await late.goto('http://example.com/novel/10?title=Chapter%2010')
+    await sleep(2500)
+    await late.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+    await clickText(p, '清空历史')
+    await clickText(p, '确认清空')
+    await waitText(p, '还没有历史记录')
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    await p.close()
+  })
+
   it("never leaves the extension's own pages in history", async () => {
     const urls = await historyUrls(s)
     expect(urls.filter((u) => u.startsWith('chrome-extension://'))).toEqual([])

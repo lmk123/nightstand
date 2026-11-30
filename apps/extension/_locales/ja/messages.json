@@ -560,6 +560,19 @@
       }
     }
   },
+  "backupMovedFromBrowser": {
+    "message": "新しく保護したサイトのデータを Nightstand に移してブラウザから削除しました。履歴のページ：$HISTORY$ 件、ブックマーク：$BOOKMARKS$ 件。",
+    "placeholders": {
+      "history": {
+        "content": "$1",
+        "example": "12"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
   "errBackupInvalid": {
     "message": "有効な Nightstand のバックアップではないか、ファイルが壊れています。"
   },

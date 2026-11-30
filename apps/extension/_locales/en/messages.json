@@ -561,6 +561,19 @@
       }
     }
   },
+  "backupMovedFromBrowser": {
+    "message": "Newly protected sites: moved into Nightstand and deleted from the browser. Pages in history: $HISTORY$. Bookmarks: $BOOKMARKS$.",
+    "placeholders": {
+      "history": {
+        "content": "$1",
+        "example": "12"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
   "errBackupInvalid": {
     "message": "This isn't a valid Nightstand backup, or the file is damaged."
   },

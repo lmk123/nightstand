@@ -113,15 +113,26 @@ describe('vault operations', () => {
 describe('mergeTrayRecords', () => {
   const a = {id: 'a', visit: {url: 'https://example.com/a', title: 'A', at: NOW + 1}}
   const b = {id: 'b', visit: {url: 'https://example.com/b', title: 'B', at: NOW + 2}}
+  const protecting = () => addRule(emptyVaultData(), createRule('example.com', 'site', NOW))
 
   it('merges new records and remembers every record in the tray as merged', () => {
-    const data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    const data = mergeTrayRecords(protecting(), [a], NOW + 5)!
     expect(data.history.map((h) => h.title)).toEqual(['A'])
     expect(data.trayMerged).toEqual(['a'])
   })
 
+  it('leaves out records no rule covers any more (the rule was deleted after they were sealed)', () => {
+    const other = {id: 'c', visit: {url: 'https://other.example.net/', title: 'C', at: NOW + 3}}
+    const data = mergeTrayRecords(protecting(), [a, other], NOW + 5)!
+    expect(data.history.map((h) => h.title)).toEqual(['A'])
+    expect(mergeTrayRecords(emptyVaultData(), [a], NOW + 5)).toBeNull()
+    // A paused rule still covers its records.
+    const paused = setRulePaused(protecting(), 'site:example.com', true)
+    expect(mergeTrayRecords(paused, [a], NOW + 5)!.history).toHaveLength(1)
+  })
+
   it("does not merge again what the last unlock merged when the tray wasn't emptied", () => {
-    let data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    let data = mergeTrayRecords(protecting(), [a], NOW + 5)!
     // Deleted by the user meanwhile: must not come back.
     data = removeHistoryItem(data, a.visit.url)
     expect(mergeTrayRecords(data, [a], NOW + 6)).toBeNull()
@@ -131,7 +142,7 @@ describe('mergeTrayRecords', () => {
   })
 
   it('forgets the ids once the tray is empty, and changes nothing when there is nothing', () => {
-    const data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    const data = mergeTrayRecords(protecting(), [a], NOW + 5)!
     expect(mergeTrayRecords(data, [], NOW + 6)).not.toHaveProperty('trayMerged')
     expect(mergeTrayRecords(emptyVaultData(), [], NOW)).toBeNull()
   })
@@ -225,6 +236,12 @@ describe('migrateVaultData', () => {
     ])
     // Migrating the result again changes nothing.
     expect(migrateVaultData(JSON.parse(JSON.stringify(out)))).toEqual(out)
+  })
+
+  it('keeps an extra host as stored instead of normalizing it again (which would widen it)', () => {
+    // `www.example.com` is what `www.www.example.com` normalizes to: a rule for it must not become `example.com`.
+    const out = migrateVaultData({version: 4, entries: [legacy('a', 'https://example.net/', {extraHosts: ['www.example.com', 'WWW.Example.org']})]})
+    expect(out.rules.map((r) => (r.mode === 'site' ? r.host : r.url))).toEqual(['example.net', 'www.example.com', 'example.org'])
   })
 
   it('keeps an active exact rule under a paused site rule', () => {

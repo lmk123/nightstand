@@ -1,4 +1,5 @@
 import {
+  addressKey,
   buildMatchTable,
   generateTrayKey,
   looksLikeRecoveryCode,
@@ -136,6 +137,27 @@ export async function catchUpOnUnlock(session: Session): Promise<Session> {
     console.error(error)
   }
   return current
+}
+
+/**
+ * After history was deleted (`url`: one address; null: all of it): asks the
+ * background to drop the tray records of those visits, so the next unlock
+ * doesn't bring them back. Those are the records sealed since this unlock's
+ * catch-up read the tray: a protected tab that settled, or got its title,
+ * while the popup was open. Records that don't open are left for the next
+ * unlock, which drops them anyway.
+ */
+export async function dropTrayVisits(data: VaultData, url: string | null): Promise<void> {
+  if (!data.trayKey) return
+  const tray = await loadTray()
+  if (tray.length === 0) return
+  const key = url === null ? null : addressKey(url)
+  const records = await openTrayItems(data.trayKey, tray)
+  const ids = tray.flatMap((item, i) => {
+    const r = records[i]
+    return r && (key === null || addressKey(r.url) === key) ? [trayItemId(item)] : []
+  })
+  if (ids.length > 0) await sendToBackground({type: 'drained', ids})
 }
 
 export interface UnlockResult {

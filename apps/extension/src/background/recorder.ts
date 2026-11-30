@@ -1,4 +1,4 @@
-import {hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
+import {addressKey, hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
 import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
 import {getMatcher, isOwnPage} from './cleaner'
@@ -17,8 +17,9 @@ import {titleMayBeCovered} from './cover'
  * before it is recorded, which leaves out pages a script redirects away from
  * at once. Incognito tabs are never recorded.
  *
- * One record per navigation (a new document, a reload, an address change):
- * a page that changes its title later (unread counts) is not visited again.
+ * One record per navigation (a new document, a reload, a new address; not
+ * a fragment change, see `startsVisit`): a page that changes its title later
+ * (unread counts) is not visited again.
  * Its title only completes a visit recorded without one (a late title, or
  * the cover's), with a second record at the same time, which merges as a
  * title and not as a visit (see core `mergeVisits`).
@@ -46,6 +47,9 @@ interface Recorded {
 
 /** The last visit recorded per tab (in memory only). */
 const lastRecorded = new Map<number, Recorded>()
+
+/** Each tab's address as of its last update (in memory only). */
+const addresses = new Map<number, string>()
 
 /** Every write of the tray goes through here: the popup never writes it. */
 const trayWrites = serialQueue()
@@ -76,7 +80,7 @@ async function record(tabId: number): Promise<void> {
   const last = lastRecorded.get(tabId)
   const same = last?.navigation === navigation ? last : undefined
   // Same navigation: only a title for a visit recorded without one.
-  if (same && (same.url !== url || same.title || !title)) return
+  if (same && (addressKey(same.url) !== addressKey(url) || same.title || !title)) return
   const visit = {url, title, at: same?.at ?? Date.now()}
   lastRecorded.set(tabId, {...visit, navigation})
   const item = await sealTrayRecord(stamp, visit)
@@ -101,10 +105,28 @@ export function dropTrayItems(ids: readonly string[]): Promise<void> {
   return trayWrites(() => dropFromTray(done))
 }
 
+/**
+ * Does this update start a new visit? A new document or a new address does,
+ * whatever page it is on (coming back to the same address later counts
+ * again), but not a move within the page: a fragment change (or a trailing
+ * slash) keeps its address in history (see core `addressKey`).
+ */
+function startsVisit(tabId: number, change: chrome.tabs.OnUpdatedInfo): boolean {
+  if (change.url !== undefined) {
+    const before = addresses.get(tabId)
+    return before === undefined || before === change.url || addressKey(before) !== addressKey(change.url)
+  }
+  return change.status === 'loading'
+}
+
 chrome.tabs.onUpdated.addListener((tabId, change) => {
-  // A new visit, whatever page it is on: coming back to the same address later counts again.
-  if (change.status === 'loading' || change.url !== undefined) navigations.set(tabId, (navigations.get(tabId) ?? 0) + 1)
-  if (change.status === 'complete' || change.title !== undefined || change.url !== undefined) schedule(tabId)
+  if (startsVisit(tabId, change)) navigations.set(tabId, (navigations.get(tabId) ?? 0) + 1)
+  if (change.url !== undefined) addresses.set(tabId, change.url)
+  if (change.status === 'complete' || change.url !== undefined) schedule(tabId)
+  // A title alone never pushes back a pending record: a page whose title
+  // keeps changing (an unread count blinking) would never be recorded. With
+  // none pending it may complete a visit recorded without one.
+  else if (change.title !== undefined && !timers.has(tabId)) schedule(tabId)
 })
 
 // A page loaded out of sight (prerendered) swapped in under a new tab id: a navigation of its own.
@@ -118,4 +140,5 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   timers.delete(tabId)
   lastRecorded.delete(tabId)
   navigations.delete(tabId)
+  addresses.delete(tabId)
 })

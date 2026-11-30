@@ -560,6 +560,19 @@
       }
     }
   },
+  "backupMovedFromBrowser": {
+    "message": "新保护的网站已有 $HISTORY$ 个网页的浏览记录和 $BOOKMARKS$ 个书签移进 Nightstand、从浏览器删除。",
+    "placeholders": {
+      "history": {
+        "content": "$1",
+        "example": "12"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "3"
+      }
+    }
+  },
   "errBackupInvalid": {
     "message": "这不是有效的 Nightstand 备份，或文件已损坏。"
   },

@@ -175,12 +175,14 @@ export interface TrayVisit {
 /**
  * Merges the records opened from the tray into the history (see `addVisits`)
  * and remembers their ids in `trayMerged`, leaving out the ones an earlier
- * unlock already merged. `records` is every record in the tray that opened.
- * Null when nothing changes.
+ * unlock already merged and the ones no rule covers any more (a record
+ * sealed after the last unlock read the tray, for a rule deleted since).
+ * `records` is every record in the tray that opened. Null when nothing
+ * changes.
  */
 export function mergeTrayRecords(data: VaultData, records: readonly TrayVisit[], now: number): VaultData | null {
   const merged = new Set(data.trayMerged ?? [])
-  const fresh = records.filter((r) => !merged.has(r.id))
+  const fresh = records.filter((r) => !merged.has(r.id) && rulesCovering(data.rules, r.visit.url).length > 0)
   if (fresh.length > 0) {
     return {...addVisits(data, fresh.map((r) => r.visit), now), trayMerged: records.map((r) => r.id)}
   }
@@ -327,7 +329,8 @@ function splitEntries(entries: readonly LegacyEntry[]): {rules: Rule[]; bookmark
     // No host (not http(s)): nothing could ever match it, and `parseRule` would reject the rule.
     if (host) rules.push(e.matchMode === 'exact' ? {mode: 'exact', url: e.url, createdAt: e.createdAt, ...paused} : {mode: 'site', host, createdAt: e.createdAt, ...paused})
     for (const extra of e.extraHosts) {
-      const h = normalizeHost(extra)
+      // Stored normalized: normalizing again would drop another leading `www.` (see `parseRule`).
+      const h = isNormalizedHost(extra) ? extra : normalizeHost(extra)
       if (h) rules.push({mode: 'site', host: h, createdAt: e.createdAt, ...paused})
     }
   }

@@ -33,7 +33,7 @@ import {SaveCheck} from './components/SaveCheck'
 import {SettingsLink, SettingsLinks} from './components/SettingsLink'
 import {useOpenHelp} from './help'
 import {applyProtection, finishProtection, gatherProtection, type Protection} from './protect'
-import {catchUpOnUnlock, commit, commitStored, openSession, syncIndex, type Session, type UnlockResult} from './session'
+import {catchUpOnUnlock, commit, commitStored, dropTrayVisits, openSession, syncIndex, type Session, type UnlockResult} from './session'
 import {Backup} from './views/Backup'
 import {BookmarkForm} from './views/BookmarkForm'
 import {BookmarkImport} from './views/BookmarkImport'
@@ -356,8 +356,16 @@ export default function App() {
             window.close()
           }}
           onBookmarkHistory={(item) => setView({name: 'bookmark', prefill: {url: item.url, title: item.title}, back: 'history'})}
-          onDeleteHistory={(item) => void update((data) => removeHistoryItem(data, item.url)).catch(console.error)}
-          onClearHistory={async () => void (await update(clearHistory))}
+          onDeleteHistory={(item) =>
+            void update((data) => removeHistoryItem(data, item.url))
+              .then((saved) => saved && dropTrayVisits(saved.data, item.url))
+              .catch(console.error)
+          }
+          onClearHistory={async () => {
+            const saved = await update(clearHistory)
+            // Deleted either way: a record left in the tray only comes back with the next unlock.
+            if (saved) await dropTrayVisits(saved.data, null).catch(console.error)
+          }}
           onAddCurrent={addCurrentTab}
           onAddManual={() => setView({name: 'bookmark', back: 'bookmarks'})}
           onSettings={() => setView({name: 'settings'})}
@@ -470,7 +478,10 @@ export default function App() {
           session={session}
           onBack={() => setView({name: 'settings'})}
           // Merged against this screen's data; nothing else changes the vault meanwhile.
-          onImported={async (merged) => void (await saveProtecting(() => merged.data))}
+          onImported={async (merged) => {
+            const result = await saveProtecting(() => merged.data)
+            return {history: result?.protection.visits.length ?? 0, bookmarks: result?.protection.browserIds.length ?? 0}
+          }}
         />
       )
     case 'bookmarkImport':
