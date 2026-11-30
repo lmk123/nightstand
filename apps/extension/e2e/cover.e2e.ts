@@ -17,6 +17,7 @@ import {
   addBookmark,
   clickText,
   hasText,
+  listItems,
   onboard,
   openSettings,
   setSwitch,
@@ -1039,7 +1040,14 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
     await sleep(3000)
     expect(await slow.evaluate(() => document.readyState)).not.toBe('complete')
     await slow.close()
-    // Shown, then covered again (switched away from) before it finished loading.
+    // Never shown, its own <title> empty: no title rather than the cover's.
+    const untitled = await s.browser.newPage()
+    await untitled.goto('http://example.com/late-title?title=&delay=0')
+    await waitCovered(untitled, true)
+    await sleep(2500)
+    await untitled.close()
+    // Shown, then covered again (switched away from) before it finished loading:
+    // the look once loaded asks the covered page and keeps its title.
     const shown = await s.browser.newPage()
     await shown.goto('http://example.com/slow?title=Shown%20slow&delay=4000', {waitUntil: 'domcontentloaded'})
     await waitCovered(shown, true)
@@ -1059,6 +1067,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
       expect(await submitUnlock(p, 'notes')).toBe(true)
       await showTab(p, '历史')
       for (const title of ['Covered chapter', 'Covered slow', 'Shown slow']) await waitText(p, title)
+      expect((await listItems(p)).join('\n')).not.toContain('新标签页')
     } finally {
       await p.close()
     }

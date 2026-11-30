@@ -232,6 +232,32 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('records a reload still loading, and the title a page settles on while loading', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    // Recorded at once as "Loading", then retitled before it finishes: the look once loaded replaces it.
+    await tab.goto('http://example.com/slow?title=Loading&later=Settled%20chapter&at=2500&delay=4000')
+    await sleep(2500)
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(2)
+    // A reload brings no URL update, nor a new title here; closed before it finishes, it is still a visit.
+    const reloaded = await s.browser.newPage()
+    await reloaded.goto('http://example.com/slow?title=Reloaded&delay=4000')
+    await sleep(2500)
+    await reloaded.reload({waitUntil: 'domcontentloaded'})
+    await sleep(3000)
+    expect(await reloaded.evaluate(() => document.readyState)).not.toBe('complete')
+    await reloaded.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(4)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Settled chapter')
+    expect((await listItems(p)).join('\n')).not.toContain('Loading')
+    await p.close()
+  })
+
   it("never leaves the extension's own pages in history", async () => {
     const urls = await historyUrls(s)
     expect(urls.filter((u) => u.startsWith('chrome-extension://'))).toEqual([])

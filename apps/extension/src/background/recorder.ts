@@ -1,4 +1,5 @@
 import {addressKey, hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
+import {isChromiumLike} from '@/lib/browser'
 import {serialQueue} from '@/lib/concurrency'
 import {t} from '@/platform/i18n'
 import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
@@ -29,8 +30,9 @@ import {askPageTitle, titleMayBeCovered} from './cover'
  * a fragment change, see `startsVisit`): a page that changes its title later
  * (unread counts) is not visited again.
  * Its title only completes a visit recorded without one (a late title, or
- * the cover's), with a second record at the same time, which merges as a
- * title and not as a visit (see core `mergeVisits`).
+ * the cover's), or replaces one taken while loading at the first look after
+ * (a page may still change it while loading), with a second record at the
+ * same time, which merges as a title and not as a visit (see core `mergeVisits`).
  */
 
 const SETTLE_MS = 1500
@@ -51,6 +53,8 @@ interface Recorded {
   at: number
   /** The tab's navigation count when it was recorded. */
   navigation: number
+  /** Recorded while loading, not looked at since it finished. */
+  provisional: boolean
 }
 
 /** The last visit recorded per tab (in memory only). */
@@ -69,11 +73,32 @@ const committed = new Map<number, number>()
 /** Every write of the tray goes through here: the popup never writes it. */
 const trayWrites = serialQueue()
 
-/** Chrome and Firefox show the address as the title of a page that has none. */
+/** Chrome and Firefox show the address (unescaped) as the title of a page that has none. */
 function realTitle(url: string, title: string | undefined): string {
   const text = (title ?? '').trim()
-  if (!text || isUntitled({url, title: text}) || text === url.replace(/^https?:\/\//, '')) return ''
+  if (!text || isUntitled({url, title: text})) return ''
+  const bare = url.replace(/^https?:\/\//, '')
+  if (text === bare || text === decoded(bare)) return ''
   return text
+}
+
+function decoded(address: string): string | undefined {
+  try {
+    return decodeURI(address)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Is a loading tab on its current navigation's page yet, rather than still
+ * showing the last one? Its URL update says so. A reload (or the same
+ * address again) brings none: Chromium then tells by dropping `pendingUrl`
+ * once it commits; Firefox can't, so there it waits for `complete`.
+ */
+function onNewPage(tabId: number, tab: chrome.tabs.Tab, navigation: number): boolean {
+  if (committed.get(tabId) === navigation) return true
+  return isChromiumLike && tab.pendingUrl === undefined && tab.url === addresses.get(tabId)
 }
 
 /**
@@ -97,8 +122,8 @@ async function record(tabId: number): Promise<void> {
   const tab = await chrome.tabs.get(tabId).catch(() => undefined)
   if (!tab || tab.incognito) return
   const loading = tab.status === 'loading'
-  // Not on the new page yet: its URL update (or `complete`) schedules it again.
-  if (loading && committed.get(tabId) !== navigation) return
+  // Not on the new page yet: its URL update, title or `complete` schedules it again.
+  if (loading && !onNewPage(tabId, tab, navigation)) return
   const url = tab.url
   if (!url || isOwnPage(url) || !hostOf(url)) return
   const matcher = await getMatcher()
@@ -111,10 +136,16 @@ async function record(tabId: number): Promise<void> {
   if (loading && !title) return
   const last = lastRecorded.get(tabId)
   const same = last?.navigation === navigation ? last : undefined
-  // Same navigation: only a title for a visit recorded without one.
-  if (same && (addressKey(same.url) !== addressKey(url) || same.title || !title)) return
+  if (same) {
+    if (addressKey(same.url) !== addressKey(url)) return
+    // The first look once loaded settles a title taken while loading.
+    const settling = same.provisional && !loading
+    if (settling) same.provisional = false
+    // Same navigation: only a title for a visit recorded without one, or a new one as it settles.
+    if (!title || title === same.title || (same.title && !settling)) return
+  }
   const visit = {url, title, at: same?.at ?? Date.now()}
-  lastRecorded.set(tabId, {...visit, navigation})
+  lastRecorded.set(tabId, {...visit, navigation, provisional: loading})
   const item = await sealTrayRecord(stamp, visit)
   // Past `TRAY_MAX_PAGES` the oldest page goes (see core `tray-pages.ts`).
   await trayWrites(() => appendToTray(item))
@@ -157,7 +188,8 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
     addresses.set(tabId, change.url)
     committed.set(tabId, navigations.get(tabId) ?? 0)
   }
-  if (change.status === 'complete' || change.url !== undefined) schedule(tabId)
+  // `loading` too: a reload has no URL update, and its page may keep its title.
+  if (change.status !== undefined || change.url !== undefined) schedule(tabId)
   // A title alone never pushes back a pending record: a page whose title
   // keeps changing (an unread count blinking) would never be recorded. With
   // none pending it may complete a visit recorded without one.
@@ -166,7 +198,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 // A page loaded out of sight (prerendered) swapped in under a new tab id: a navigation of its own.
 chrome.tabs.onReplaced.addListener((addedTabId) => {
-  navigations.set(addedTabId, (navigations.get(addedTabId) ?? 0) + 1)
+  const navigation = (navigations.get(addedTabId) ?? 0) + 1
+  navigations.set(addedTabId, navigation)
+  committed.set(addedTabId, navigation)
   schedule(addedTabId)
 })
 

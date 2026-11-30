@@ -47,7 +47,8 @@ export function solidPng([r, g, b]: [number, number, number]): Buffer {
  * the icon back that long, like a real network would.
  *
  * `/slow?title=…&delay=ms` has its title at once but an image held back
- * `delay` (default 15000 ms), so the tab stays loading that long.
+ * `delay` (default 15000 ms), so the tab stays loading that long;
+ * `&later=…&at=ms` changes the title to `later` after `at` ms meanwhile.
  */
 export async function startTestServer(): Promise<{port: number; close: () => Promise<void>}> {
   const server = http.createServer((req, res) => {
@@ -70,7 +71,12 @@ export async function startTestServer(): Promise<{port: number; close: () => Pro
     if (url.pathname === '/slow') {
       const title = (url.searchParams.get('title') ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
       const image = `/icon.png?${new URLSearchParams({delay: url.searchParams.get('delay') ?? '15000'})}`
-      res.end(`<!doctype html><title>${title}</title><p>ok<img src="${image}">`)
+      const later = url.searchParams.get('later')
+      const retitle =
+        later === null
+          ? ''
+          : `<script>setTimeout(() => (document.title = ${JSON.stringify(later).replace(/</g, '\\u003c')}), ${Number(url.searchParams.get('at') ?? 0)})</script>`
+      res.end(`<!doctype html><title>${title}</title>${retitle}<p>ok<img src="${image}">`)
       return
     }
     if (url.pathname === '/js-redirect') {
