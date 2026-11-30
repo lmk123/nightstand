@@ -258,6 +258,16 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('records an untitled page that loads a frame later, though the tab shows loading again', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/framed?title=&src=%2Fstall%3Fdelay%3D8000&after=500')
+    await sleep(3000)
+    expect(await s.sw.evaluate(async () => (await chrome.tabs.query({url: 'http://example.com/framed*'}))[0]?.status)).toBe('loading')
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+  })
+
   it("never leaves the extension's own pages in history", async () => {
     const urls = await historyUrls(s)
     expect(urls.filter((u) => u.startsWith('chrome-extension://'))).toEqual([])

@@ -49,6 +49,10 @@ export function solidPng([r, g, b]: [number, number, number]): Buffer {
  * `/slow?title=…&delay=ms` has its title at once but an image held back
  * `delay` (default 15000 ms), so the tab stays loading that long;
  * `&later=…&at=ms` changes the title to `later` after `at` ms meanwhile.
+ *
+ * `/stall?title=…&delay=ms` sends nothing for `delay` (default 15000 ms).
+ * `/framed?title=…&src=…&after=ms` adds an iframe of `src` (default
+ * `/stall`) `after` ms once loaded.
  */
 export async function startTestServer(): Promise<{port: number; close: () => Promise<void>}> {
   const server = http.createServer((req, res) => {
@@ -62,7 +66,24 @@ export async function startTestServer(): Promise<{port: number; close: () => Pro
       }, Number(url.searchParams.get('delay') ?? 0))
       return
     }
+    if (url.pathname === '/stall') {
+      const title = (url.searchParams.get('title') ?? 'stalled').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      setTimeout(() => {
+        res.writeHead(200, {'content-type': 'text/html; charset=utf-8'})
+        res.end(`<!doctype html><title>${title}</title><p>ok`)
+      }, Number(url.searchParams.get('delay') ?? 15000))
+      return
+    }
     res.writeHead(200, {'content-type': 'text/html; charset=utf-8'})
+    if (url.pathname === '/framed') {
+      const title = (url.searchParams.get('title') ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      const src = JSON.stringify(url.searchParams.get('src') ?? '/stall').replace(/</g, '\\u003c')
+      const after = Number(url.searchParams.get('after') ?? 0)
+      res.end(
+        `<!doctype html><title>${title}</title><p>ok<script>setTimeout(() => { const f = document.createElement('iframe'); f.src = ${src}; document.body.append(f) }, ${after})</script>`
+      )
+      return
+    }
     if (url.pathname === '/iconic') {
       const icon = `/icon.png?${new URLSearchParams({rgb: rgb.join(','), delay: url.searchParams.get('delay') ?? '0'})}`
       res.end(`<!doctype html><title>iconic</title><link rel="icon" href="${icon}"><p>ok`)
