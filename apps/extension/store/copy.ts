@@ -6,7 +6,7 @@
 export const LOCALES = ['en', 'zh_CN', 'zh_TW', 'ja'] as const
 export type Locale = (typeof LOCALES)[number]
 
-export type ShotName = 'decoy' | 'vault' | 'cover' | 'form' | 'notice'
+export type ShotName = 'decoy' | 'vault' | 'history' | 'cover' | 'notice'
 
 export interface Caption {
   /** `\n` marks a line break (Chinese and Japanese have no spaces to balance lines on). */
@@ -20,6 +20,13 @@ export interface Site {
   emoji: string
 }
 
+/** A page of a saved site, visited for the History screenshot. */
+export interface Visit {
+  host: string
+  path: string
+  title: string
+}
+
 interface Copy {
   tagline: string
   /** Store screenshots, in the order they are uploaded. The store takes at most 5 per locale. */
@@ -28,6 +35,8 @@ interface Copy {
   links: Site[]
   /** Saved sites in the encrypted list. */
   saved: Site[]
+  /** History, newest first (each one visited further back, see `HISTORY_AGO` in assets.store.ts). Hosts are from `saved`. */
+  history: Visit[]
 }
 
 export const COPY: Record<Locale, Copy> = {
@@ -49,6 +58,13 @@ export const COPY: Record<Locale, Copy> = {
         }
       ],
       [
+        'history',
+        {
+          title: 'Their history stays with you, not the browser',
+          body: "Pages you open on your saved sites are listed under History: encrypted, kept for 90 days, never in the browser's own history."
+        }
+      ],
+      [
         'cover',
         {
           title: 'Covered until you choose to show it',
@@ -58,15 +74,8 @@ export const COPY: Record<Locale, Copy> = {
       [
         'notice',
         {
-          title: 'See what goes before you save',
-          body: "Saving a site deletes the history and bookmarks it already has. Nightstand shows you how many first."
-        }
-      ],
-      [
-        'form',
-        {
-          title: 'A whole site, or just one page',
-          body: 'Clean up a site with all its subdomains, or a single URL — plus the other domains a site sends you to.'
+          title: 'See what moves before you save',
+          body: 'Saving a site moves the history and bookmarks it already has out of the browser and into Nightstand. You see how many first.'
         }
       ]
     ],
@@ -87,6 +96,15 @@ export const COPY: Record<Locale, Copy> = {
       {host: 'clinic.example', title: 'Health checkup results', emoji: '🩺'},
       {host: 'rings.example', title: 'Engagement rings', emoji: '💍'},
       {host: 'jobs.example', title: 'Job openings', emoji: '💼'}
+    ],
+    history: [
+      {host: 'homes.example', path: '/listings/riverside-2br', title: '2-bedroom by the river · Apartment listings'},
+      {host: 'rings.example', path: '/oval-solitaire', title: 'Oval solitaire in platinum · Engagement rings'},
+      {host: 'gifts.example', path: '/garden', title: 'Gardening gifts · Birthday gift ideas for Mom'},
+      {host: 'jobs.example', path: '/openings/3', title: 'Senior product designer · Job openings'},
+      {host: 'party.example', path: '/guests', title: 'Guest list · Surprise party planning'},
+      {host: 'clinic.example', path: '/results/2026-11', title: 'November blood test · Health checkup results'},
+      {host: 'homes.example', path: '/listings/old-town-studio', title: 'Studio in the old town · Apartment listings'}
     ]
   },
   zh_CN: {
@@ -107,6 +125,13 @@ export const COPY: Record<Locale, Copy> = {
         }
       ],
       [
+        'history',
+        {
+          title: '浏览记录，\n只留在 Nightstand 里',
+          body: '打开过的受保护网页都列在“历史”里：加密保存 90 天，不会出现在浏览器的历史记录中。'
+        }
+      ],
+      [
         'cover',
         {
           title: '收藏的网站，\n先遮住再显示',
@@ -116,15 +141,8 @@ export const COPY: Record<Locale, Copy> = {
       [
         'notice',
         {
-          title: '保存之前，\n先看清要删除什么',
-          body: '保存网站时会删除它已有的浏览记录和书签，Nightstand 会先告诉你有多少。'
-        }
-      ],
-      [
-        'form',
-        {
-          title: '整个站点，\n或者只是一个网址',
-          body: '可以清理一个网站和它的所有子域名，也可以只清理一个网址；网站会跳去的其他域名也能一起清理。'
+          title: '保存之前，\n先看清要移走什么',
+          body: '保存网站时，它已有的浏览记录和书签会从浏览器移进 Nightstand，移走之前先告诉你有多少。'
         }
       ]
     ],
@@ -145,6 +163,15 @@ export const COPY: Record<Locale, Copy> = {
       {host: 'clinic.example', title: '体检报告', emoji: '🩺'},
       {host: 'rings.example', title: '求婚戒指', emoji: '💍'},
       {host: 'jobs.example', title: '招聘机会', emoji: '💼'}
+    ],
+    history: [
+      {host: 'homes.example', path: '/listings/riverside-2br', title: '江边两居室 · 租房信息'},
+      {host: 'rings.example', path: '/oval-solitaire', title: '椭圆形单钻铂金戒指 · 求婚戒指'},
+      {host: 'gifts.example', path: '/garden', title: '园艺礼物 · 给妈妈的生日礼物'},
+      {host: 'jobs.example', path: '/openings/3', title: '高级产品设计师 · 招聘机会'},
+      {host: 'party.example', path: '/guests', title: '宾客名单 · 惊喜派对筹备'},
+      {host: 'clinic.example', path: '/results/2026-11', title: '11 月血液检查 · 体检报告'},
+      {host: 'homes.example', path: '/listings/old-town-studio', title: '老城区一居室 · 租房信息'}
     ]
   },
   zh_TW: {
@@ -165,6 +192,13 @@ export const COPY: Record<Locale, Copy> = {
         }
       ],
       [
+        'history',
+        {
+          title: '瀏覽記錄，\n只留在 Nightstand 裡',
+          body: '開過的受保護網頁都列在「歷史」裡：加密保存 90 天，不會出現在瀏覽器的歷史記錄中。'
+        }
+      ],
+      [
         'cover',
         {
           title: '收藏的網站，\n先遮住再顯示',
@@ -174,15 +208,8 @@ export const COPY: Record<Locale, Copy> = {
       [
         'notice',
         {
-          title: '儲存之前，\n先看清要刪除什麼',
-          body: '儲存網站時會刪除它既有的瀏覽記錄和書籤，Nightstand 會先告訴你有多少。'
-        }
-      ],
-      [
-        'form',
-        {
-          title: '整個網站，\n或者只是一個網址',
-          body: '可以清除一個網站和它的所有子網域，也可以只清除一個網址；網站會跳轉過去的其他網域也能一起清除。'
+          title: '儲存之前，\n先看清要移走什麼',
+          body: '儲存網站時，它既有的瀏覽記錄和書籤會從瀏覽器移進 Nightstand，移走之前先告訴你有多少。'
         }
       ]
     ],
@@ -203,6 +230,15 @@ export const COPY: Record<Locale, Copy> = {
       {host: 'clinic.example', title: '健康檢查報告', emoji: '🩺'},
       {host: 'rings.example', title: '求婚戒指', emoji: '💍'},
       {host: 'jobs.example', title: '職缺機會', emoji: '💼'}
+    ],
+    history: [
+      {host: 'homes.example', path: '/listings/riverside-2br', title: '河畔兩房 · 租屋資訊'},
+      {host: 'rings.example', path: '/oval-solitaire', title: '橢圓形單鑽鉑金戒指 · 求婚戒指'},
+      {host: 'gifts.example', path: '/garden', title: '園藝禮物 · 給媽媽的生日禮物'},
+      {host: 'jobs.example', path: '/openings/3', title: '資深產品設計師 · 職缺機會'},
+      {host: 'party.example', path: '/guests', title: '賓客名單 · 驚喜派對籌備'},
+      {host: 'clinic.example', path: '/results/2026-11', title: '11 月血液檢查 · 健康檢查報告'},
+      {host: 'homes.example', path: '/listings/old-town-studio', title: '老城區套房 · 租屋資訊'}
     ]
   },
   ja: {
@@ -223,6 +259,13 @@ export const COPY: Record<Locale, Copy> = {
         }
       ],
       [
+        'history',
+        {
+          title: '履歴は\nNightstand の中だけに',
+          body: '保存したサイトで開いたページは「履歴」に並びます。暗号化して 90 日間保存し、ブラウザの履歴には残りません。'
+        }
+      ],
+      [
         'cover',
         {
           title: '表示すると決めるまで\n覆っておく',
@@ -232,15 +275,8 @@ export const COPY: Record<Locale, Copy> = {
       [
         'notice',
         {
-          title: '保存する前に、\n消えるものを確認',
-          body: 'サイトを保存すると、既存の閲覧履歴とブックマークが削除されます。Nightstand はその数を先に表示します。'
-        }
-      ],
-      [
-        'form',
-        {
-          title: 'サイト全体でも、\n1 ページだけでも',
-          body: 'すべてのサブドメインを含むサイト全体も、1 つの URL だけも対象にできます。サイトから移動する別のドメインもあわせて削除できます。'
+          title: '保存する前に、\n移すものを確認',
+          body: 'サイトを保存すると、既存の閲覧履歴とブックマークがブラウザから Nightstand に移ります。その数を先に表示します。'
         }
       ]
     ],
@@ -261,6 +297,15 @@ export const COPY: Record<Locale, Copy> = {
       {host: 'clinic.example', title: '健康診断の結果', emoji: '🩺'},
       {host: 'rings.example', title: '婚約指輪', emoji: '💍'},
       {host: 'jobs.example', title: '求人情報', emoji: '💼'}
+    ],
+    history: [
+      {host: 'homes.example', path: '/listings/riverside-2br', title: '川沿いの 2LDK · 賃貸物件情報'},
+      {host: 'rings.example', path: '/oval-solitaire', title: 'オーバル一粒ダイヤ プラチナ · 婚約指輪'},
+      {host: 'gifts.example', path: '/garden', title: 'ガーデニングギフト · 母の誕生日プレゼント候補'},
+      {host: 'jobs.example', path: '/openings/3', title: 'シニアプロダクトデザイナー · 求人情報'},
+      {host: 'party.example', path: '/guests', title: '招待客リスト · サプライズパーティーの準備'},
+      {host: 'clinic.example', path: '/results/2026-11', title: '11 月の血液検査 · 健康診断の結果'},
+      {host: 'homes.example', path: '/listings/old-town-studio', title: '旧市街のワンルーム · 賃貸物件情報'}
     ]
   }
 }

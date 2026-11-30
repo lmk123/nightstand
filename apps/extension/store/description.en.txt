@@ -2,18 +2,19 @@ Nightstand makes your address bar forget certain sites.
 
 You're giving a talk, sharing your screen, or a colleague is looking over your shoulder — and you type a few letters into the address bar, only for it to suggest a site you'd rather nobody saw. Nightstand is made for those moments.
 
-Put those sites in Nightstand's encrypted list instead of your bookmarks bar. Nightstand deletes their browsing history after every visit, and the bookmarks that point to them, so the address bar, the history page and the "most visited" tiles on the new tab page stop showing them.
+Put those sites in Nightstand's encrypted list instead of your bookmarks bar. Nightstand deletes their browsing history after every visit, and the bookmarks that point to them, and keeps that history and those bookmarks inside the encrypted list instead, so the address bar, the history page and the "most visited" tiles on the new tab page stop showing them.
 
 HIGHLIGHTS
 
 • Runs entirely on your device. No account, no server, no analytics, no network requests. Your list is encrypted with your passphrase and never leaves this browser.
 • Looks like an ordinary tool. Click the icon and all you see is a working "Quick Links" launcher. Type your passphrase into its filter box and press Enter to get to your list. Close the popup and it locks again. The name, description and icon on the extensions page are just as unremarkable.
 • Covered until you choose (optional). Unlock your list and turn on "Enhanced mode" with the lightning button at the top, allow access to all websites the first time the browser asks, and a saved site opens behind a plain cover, with a neutral tab title and its sound muted, until you click Show. Move the mouse off the page, switch tabs, leave the browser window or stop using the page for a while (one to five minutes, your choice; not while it plays sound), and it is covered again. A saved site that starts playing in a background tab stays silent.
+• History that stays with you. Every page of a saved site you open is listed under History in Nightstand: encrypted, kept for 90 days, and never in the browser's own history. Visits made while the list is locked are encrypted with a separate key and added the next time you unlock.
 • Open source. The code is public under the MIT license, so anyone can check that Nightstand does what it says and nothing more: https://github.com/lmk123/nightstand
-• No surprises. Before you save a site, Nightstand shows how many pages of history and how many bookmarks it is about to delete.
-• A whole site or a single page. Clean up a site with all its subdomains, or just one URL. Add the other domains a site sends you to — a payment page, a video server — and they are cleaned up too.
+• No surprises. Before you save a site, Nightstand shows how many pages of history and how many bookmarks it is about to move out of the browser and into Nightstand.
+• A whole site or a single page. Clean up a site with all its subdomains, or just one URL. Add the other domains a site sends you to — a payment page, a video server — under Settings → Protected sites, and they are cleaned up too.
 • Quick close. One shortcut (Alt+Shift+Q by default) closes the tabs of saved sites and cleans their history right away.
-• Encrypted backups that restore with your passphrase or recovery code, and import straight from your bookmarks.
+• Encrypted backups of your bookmarks, protected sites and history that restore with your passphrase or recovery code, and import straight from your bookmarks.
 
 WHAT IT DOESN'T PROTECT AGAINST
 

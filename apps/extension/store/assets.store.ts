@@ -8,9 +8,9 @@ import type {Page} from 'puppeteer-core'
 import {afterAll, beforeAll, describe, it} from 'vitest'
 import {launchChrome, turnCoverOn, type ChromeSession} from '../e2e/support/chrome'
 import {DIST_CHROMIUM, hasChrome} from '../e2e/support/env'
-import {clickText, hasText, sleep, waitIcons, waitText} from '../e2e/support/popup'
+import {clearAndType, clickText, hasText, sleep, waitIcons, waitText} from '../e2e/support/popup'
 import {cleanupTemp, patchedCopy} from '../e2e/support/temp'
-import {COPY, LOCALES, type Caption, type Locale, type ShotName, type Site} from './copy'
+import {COPY, LOCALES, type Caption, type Locale, type ShotName, type Site, type Visit} from './copy'
 
 // Chrome Web Store images, rendered from the real build: the popup is driven
 // like a user would (onboarding, saving sites, locking) in a Chrome whose
@@ -38,6 +38,9 @@ const MUTED = '#4c5d55'
 const PAPER = '#efeae0'
 const GREEN = '#3d5a4f'
 
+/** How long ago each item of `history` in copy.ts was visited, in minutes. */
+const HISTORY_AGO = [4, 52, 5 * 60, 27 * 60, 3 * 24 * 60, 5 * 24 * 60, 12 * 24 * 60]
+
 type Messages = Record<string, {message: string}>
 
 function messages(locale: Locale): (key: string) => string {
@@ -53,9 +56,10 @@ function iconSvg(site: Site): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text x="32" y="54" font-size="54" text-anchor="middle">${site.emoji}</text></svg>`
 }
 
-/** Serves every host: a page titled after the site, with its emoji icon. */
-async function startSiteServer(sites: Site[]) {
+/** Serves every host: a page titled after the site (or the visit at that path), with its emoji icon. */
+async function startSiteServer(sites: Site[], visits: Visit[]) {
   const byHost = new Map(sites.map((s) => [s.host, s]))
+  const byPage = new Map(visits.map((v) => [`${v.host}${v.path}`, v.title]))
   const server = http.createServer((req, res) => {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '')
     const site = byHost.get(host)
@@ -66,7 +70,7 @@ async function startSiteServer(sites: Site[]) {
       return
     }
     res.writeHead(200, {'content-type': 'text/html; charset=utf-8'})
-    res.end(`<!doctype html><meta charset="utf-8"><title>${site?.title ?? host}</title><link rel="icon" href="/icon.svg"><p>ok`)
+    res.end(`<!doctype html><meta charset="utf-8"><title>${byPage.get(`${host}${path}`) ?? site?.title ?? host}</title><link rel="icon" href="/icon.svg"><p>ok`)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {
@@ -256,19 +260,19 @@ function renderStoreIcon(file: string) {
 
 async function shoot(locale: Locale) {
   const m = messages(locale)
-  const {links, saved, shots} = COPY[locale]
+  const {links, saved, shots, history} = COPY[locale]
   const dir = join(OUT, locale)
   mkdirSync(dir, {recursive: true})
-  const server = await startSiteServer([...links, ...saved])
+  const server = await startSiteServer([...links, ...saved], history)
   // Covering is off by default and needs the all-sites permission, whose
-  // prompt headless Chrome can't answer: the copy holds it from install, and
-  // covering is turned on before any page loads, so the cover shot has one.
+  // prompt headless Chrome can't answer: the copy holds it from install.
+  // Covering is turned on only after the History visits: a covered tab is
+  // recorded without its title.
   const s = await launchChrome({
     extension: patchedCopy(DIST_CHROMIUM, {onlyLocale: locale, grantPageAccess: true}),
     serverPort: server.port
   })
   try {
-    await turnCoverOn(s)
     const url = (site: Site) => `http://${site.host}/`
     await s.sw.evaluate(
       (config) => chrome.storage.local.set({links: config}),
@@ -312,11 +316,6 @@ async function shoot(locale: Locale) {
       await clickText(p, m('addManually'))
       await p.type('#url', site.host)
       await p.type('#title', site.title)
-      if (site.host === 'rings.example') {
-        await p.click('[aria-controls="extra-hosts"]')
-        await p.type('#extra-hosts', 'checkout.example\nimages.rings-cdn.example')
-        await keep('form')
-      }
       await clickText(p, m('save'))
       await waitText(p, m('saveNoticeTitle'))
       if (site === jobs) await keep('notice')
@@ -329,7 +328,47 @@ async function shoot(locale: Locale) {
     await rows[1]?.click()
     await keep('vault')
 
+    // History: what saving moved in from the browser was all visited just
+    // now, so clear it and visit the pages again, each with the recorder's
+    // clock turned back; the visits are sealed into the tray and merged on
+    // the next unlock.
+    await clickText(p, m('tabHistory'))
+    await clickText(p, m('historyClear'))
+    await clickText(p, m('historyClearConfirm'))
+    await waitText(p, m('historyEmpty'))
+    for (const [i, visit] of history.entries()) {
+      const minutes = HISTORY_AGO[i] ?? 0
+      await s.sw.evaluate((ms) => {
+        const g = globalThis as unknown as {realNow?: () => number}
+        const realNow = (g.realNow ??= Date.now.bind(Date))
+        Date.now = () => realNow() - ms
+      }, minutes * 60_000)
+      const tab = await s.browser.newPage()
+      await tab.goto(`http://${visit.host}${visit.path}`)
+      // The recorder waits 1.5 s for a tab to settle before sealing the visit.
+      await sleep(2500)
+      await tab.close()
+    }
+    await s.sw.evaluate(() => {
+      const g = globalThis as unknown as {realNow?: () => number}
+      if (g.realNow) Date.now = g.realNow
+    })
+    await clickText(p, m('tabBookmarks'))
+
+    await p.click(`button[aria-label="${m('lock')}"]`)
+    await waitText(p, m('popupTitle'))
+    await waitIcons(p)
+    await keep('decoy')
+
+    await clearAndType(p, 'input', PASSPHRASE)
+    await p.keyboard.press('Enter')
+    await waitText(p, m('addCurrentTab'))
+    await clickText(p, m('tabHistory'))
+    await waitText(p, history[0]!.title)
+    await keep('history')
+
     // A saved site, opened after it was saved: the page script covers it.
+    await turnCoverOn(s)
     const coverSite = saved.find((site) => site.host === 'gifts.example')!
     const tab = await s.browser.newPage()
     await tab.setViewport({width: PAGE_WIDTH, height: PAGE_HEIGHT, deviceScaleFactor: 2})
@@ -341,11 +380,6 @@ async function shoot(locale: Locale) {
     const coverPng = `data:image/png;base64,${Buffer.from(await tab.screenshot({type: 'png'})).toString('base64')}`
     await tab.close()
     await p.bringToFront()
-
-    await p.click(`button[aria-label="${m('lock')}"]`)
-    await waitText(p, m('popupTitle'))
-    await waitIcons(p)
-    await keep('decoy')
 
     for (const [i, [name, caption]] of shots.entries()) {
       const file = join(dir, `screenshot-${i + 1}-${name}.png`)
