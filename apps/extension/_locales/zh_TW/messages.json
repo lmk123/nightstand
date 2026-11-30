@@ -48,7 +48,7 @@
     "message": "規則"
   },
   "savedOnPausedSite": {
-    "message": "這個網站已暫停，新項目也處於暫停狀態；在清單中恢復這個網站後才會保護它。"
+    "message": "這個網站已暫停，這個項目也處於暫停狀態；在清單中恢復這個網站後才會保護它。"
   },
   "listViewTitle": {
     "message": "顯示方式"
@@ -58,6 +58,9 @@
   },
   "listViewShowRules": {
     "message": "顯示規則項目"
+  },
+  "groupReveal": {
+    "message": "顯示網域"
   },
   "delete": {
     "message": "刪除"

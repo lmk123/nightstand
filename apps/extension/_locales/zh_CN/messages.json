@@ -48,7 +48,7 @@
     "message": "规则"
   },
   "savedOnPausedSite": {
-    "message": "这个网站已暂停，新条目也处于暂停状态；在列表里恢复这个网站后才会保护它。"
+    "message": "这个网站已暂停，这个条目也处于暂停状态；在列表里恢复这个网站后才会保护它。"
   },
   "listViewTitle": {
     "message": "显示方式"
@@ -58,6 +58,9 @@
   },
   "listViewShowRules": {
     "message": "显示规则条目"
+  },
+  "groupReveal": {
+    "message": "显示域名"
   },
   "delete": {
     "message": "删除"

@@ -51,6 +51,8 @@ export function VaultList({
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [viewOpen, setViewOpen] = useState(false)
+  // Group headers whose domain the user clicked to show; only until the popup closes.
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set())
   // The header toggle's prefs and `turnOn`, while the sheet before turning on is open.
   const [coverNotice, setCoverNotice] = useState<{mute: boolean; granted: boolean; turnOn: () => void} | null>(null)
   // "Don't show again" counts only once access is granted (without it, the tick
@@ -287,17 +289,31 @@ export function VaultList({
             ? groups.map((group) => (
                 <li key={group.key} className="flex shrink-0 flex-col gap-0.5">
                   {/* The domain, and its icon or initial, stay blurred until
-                      pointed at or focused: the list is on screen while
+                      clicked (not on hover or focus, which a pointer or Tab
+                      passing by would trigger): the list is on screen while
                       sharing it, and some domains are revealing on their own. */}
-                  <div
-                    tabIndex={0}
-                    className="group/site focus-visible:ring-ring/50 flex h-8 items-center gap-2 rounded-lg px-2 pt-1 outline-none focus-visible:ring-2"
+                  <button
+                    type="button"
+                    aria-pressed={revealed.has(group.key)}
+                    aria-label={revealed.has(group.key) ? undefined : t('groupReveal')}
+                    title={revealed.has(group.key) ? undefined : t('groupReveal')}
+                    onClick={() =>
+                      setRevealed((current) => {
+                        const next = new Set(current)
+                        if (!next.delete(group.key)) next.add(group.key)
+                        return next
+                      })
+                    }
+                    className="focus-visible:ring-ring/50 flex h-8 items-center gap-2 rounded-lg px-2 pt-1 text-left outline-none focus-visible:ring-2"
                   >
-                    <span className="flex min-w-0 flex-1 items-center gap-2 blur-[4px] transition-[filter] group-hover/site:blur-none group-focus-visible/site:blur-none">
+                    <span
+                      aria-hidden={!revealed.has(group.key) || undefined}
+                      className={cn('flex min-w-0 flex-1 items-center gap-2 transition-[filter]', !revealed.has(group.key) && 'blur-[4px]')}
+                    >
                       <SiteAvatar text={group.key} icon={group.entries.find((e) => e.icon)?.icon} />
                       <span className="text-subtle-foreground min-w-0 flex-1 truncate text-xs font-semibold">{group.key}</span>
                     </span>
-                  </div>
+                  </button>
                   <ul className="flex flex-col gap-0.5 pl-4">{group.entries.map(row)}</ul>
                 </li>
               ))

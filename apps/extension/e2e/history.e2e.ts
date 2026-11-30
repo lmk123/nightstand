@@ -120,7 +120,7 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
 
     // A new entry on the paused site is saved paused: nothing deleted, no notice.
     await addEntry(p, 'example.com/new', 'site', {notice: false})
-    await waitText(p, '这个网站已暂停，新条目也处于暂停状态')
+    await waitText(p, '这个网站已暂停，这个条目也处于暂停状态')
     await p.waitForFunction(() => document.querySelectorAll('button[aria-label^="恢复"]').length === 4)
     expect(((await storageSnapshot(s)).index as Index).site).toHaveLength(0)
     expect(await historyUrls(s)).toContain('http://example.com/while-paused')

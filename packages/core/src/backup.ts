@@ -1,6 +1,6 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord} from './guards.ts'
-import {entryKey, type VaultData, type VaultEntry} from './model.ts'
+import {entryKey, joinsPausedGroup, type VaultData, type VaultEntry} from './model.ts'
 import {migrateStoredVault, type StoredVault} from './storage-format.ts'
 import {openVault, unlockWithPassphrase, unlockWithRecoveryCode} from './crypto/envelope.ts'
 import {looksLikeRecoveryCode} from './crypto/recovery-code.ts'
@@ -94,7 +94,7 @@ function recency(entry: VaultEntry): number {
  * count. A merge never drops protection: the result protects the whole site
  * if either copy did, and stays paused only if both copies are. Imported
  * entries that are new are appended in their original order (paused ones
- * stay paused).
+ * stay paused); one that joins a site paused here is paused too.
  */
 export function mergeEntries(
   current: readonly VaultEntry[],
@@ -117,7 +117,9 @@ export function mergeEntries(
     if (existingIndex === undefined) {
       const id = usedIds.has(entry.id) ? crypto.randomUUID() : entry.id
       usedIds.add(id)
-      entries.push({...entry, id})
+      // A paused site stays paused as a whole, as when adding by hand.
+      const joinsPaused = !entry.paused && joinsPausedGroup(entries, entry.url)
+      entries.push(joinsPaused ? {...entry, id, paused: true} : {...entry, id})
       if (key) indexByKey.set(key, entries.length - 1)
       changedAt.add(entries.length - 1)
       added++

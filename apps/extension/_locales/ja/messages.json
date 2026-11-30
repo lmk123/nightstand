@@ -48,7 +48,7 @@
     "message": "ルール"
   },
   "savedOnPausedSite": {
-    "message": "このサイトは一時停止中のため、新しい項目も一時停止しています。保護するには、リストでこのサイトを再開してください。"
+    "message": "このサイトは一時停止中のため、この項目も一時停止しています。保護するには、リストでこのサイトを再開してください。"
   },
   "listViewTitle": {
     "message": "表示"
@@ -58,6 +58,9 @@
   },
   "listViewShowRules": {
     "message": "ルールの項目を表示"
+  },
+  "groupReveal": {
+    "message": "ドメインを表示"
   },
   "delete": {
     "message": "削除"

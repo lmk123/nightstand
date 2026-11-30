@@ -1,4 +1,4 @@
-import type {Page} from 'puppeteer-core'
+import type {ElementHandle, Page} from 'puppeteer-core'
 import {afterAll, beforeAll, describe, expect, it} from 'vitest'
 import {historyUrls, launchChrome, openPopup, storageSnapshot, visit, type ChromeSession} from './support/chrome'
 import {hasChrome} from './support/env'
@@ -92,18 +92,37 @@ describe.skipIf(!hasChrome)('entries, rules and the list (Chrome)', () => {
     await waitText(p, 'Videos规则')
 
     // Grouped by site: each group is headed by its domain, blurred (with its
-    // icon or initial) until pointed at.
+    // icon or initial) until clicked; hovering doesn't show it. The
+    // address-bar check goes first: with it up the list has no room left.
+    await clickText(p, '知道了')
+    await p.waitForFunction(() => !document.body.textContent?.includes('请马上检查一下地址栏'))
     await setSwitch(p, '按网站分组', true)
     await waitText(p, 'video.example.net')
-    const blurred = await p.evaluate(() => {
-      const label = [...document.querySelectorAll('span')].find((el) => el.textContent === 'video.example.net')
-      const wrapper = label?.parentElement
-      if (!wrapper) return null
-      // The avatar sits inside the same blurred wrapper as the domain.
-      return {filter: getComputedStyle(wrapper).filter, avatarInside: wrapper.children.length > 1}
-    })
+    const header = () =>
+      p.evaluate(() => {
+        const label = [...document.querySelectorAll('span')].find((el) => el.textContent === 'video.example.net')
+        const wrapper = label?.parentElement
+        if (!wrapper) return null
+        // The avatar sits inside the same blurred wrapper as the domain.
+        return {filter: getComputedStyle(wrapper).filter, avatarInside: wrapper.children.length > 1}
+      })
+    const blurred = await header()
     expect(blurred?.filter).toContain('blur')
     expect(blurred?.avatarInside).toBe(true)
+    // This group's header, not the first one in the list.
+    const toggle = await p.evaluateHandle(
+      () => [...document.querySelectorAll('span')].find((el) => el.textContent === 'video.example.net')?.closest('button') ?? null
+    )
+    const button = toggle.asElement() as ElementHandle<Element>
+    expect(await button.evaluate((el) => el.getAttribute('aria-label'))).toBe('显示域名')
+    await button.hover()
+    expect((await header())?.filter).toContain('blur')
+    await button.click()
+    // Waits out the filter transition.
+    await p.waitForFunction(() => {
+      const label = [...document.querySelectorAll('span')].find((el) => el.textContent === 'video.example.net')
+      return label?.parentElement && getComputedStyle(label.parentElement).filter === 'none'
+    })
     await p.close()
 
     // The view choice is kept (encrypted, in the vault).

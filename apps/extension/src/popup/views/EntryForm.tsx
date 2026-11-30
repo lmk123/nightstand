@@ -159,10 +159,11 @@ export function EntryForm({
     // A paused entry deletes nothing when saved (see `onSave`), so there is
     // nothing to announce. As the vault has it now, not as it was when the
     // form opened: a pause or resume may have landed since.
-    // A new entry on a paused site is saved paused, so it deletes nothing either.
-    const paused = editing
-      ? entries.find((e) => e.id === editing.id)?.paused === true
-      : joinsPausedGroup(entries, entry.url)
+    // An entry landing on a paused site (new, or moved to another host) is
+    // saved paused, so it deletes nothing either.
+    const paused =
+      (editing !== undefined && entries.find((e) => e.id === editing.id)?.paused === true) ||
+      ((!editing || hostOf(editing.url) !== hostOf(entry.url)) && joinsPausedGroup(entries, entry.url, editing?.id))
     if (skipNotice || paused) return save(entry, false)
     setBusy(true)
     let history: number

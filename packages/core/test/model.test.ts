@@ -164,6 +164,13 @@ describe('site groups', () => {
     expect(joinsPausedGroup(split, 'https://a.example.net/x')).toBe(true)
     expect(joinsPausedGroup(split, 'https://example.net/')).toBe(false)
   })
+  it('joinsPausedGroup: an entry moved to a URL doesn\'t count itself', () => {
+    const entries = [entry('https://example.com/a', 'a', {paused: true}), entry('https://example.org/', 'o')]
+    expect(joinsPausedGroup(entries, 'https://example.com/b', 'o')).toBe(true)
+    // Alone on its site, moving within it joins nothing paused.
+    expect(joinsPausedGroup(entries, 'https://example.com/b', 'a')).toBe(false)
+    expect(joinsPausedGroup(entries, 'https://example.org/x', 'o')).toBe(false)
+  })
 })
 
 describe('pausing entries', () => {
@@ -209,8 +216,13 @@ describe('coveredByOtherEntries', () => {
     expect(coveredByOtherEntries([a, page], 'a')).toBe(false)
     expect(coveredByOtherEntries([a, mail], 'mail')).toBe(true)
     expect(coveredByOtherEntries([a, mail], 'a')).toBe(false)
-    // Pause state doesn't matter.
-    expect(coveredByOtherEntries([a, {...b, paused: true}], 'a')).toBe(true)
+  })
+  it('an active entry counts only active ones; a paused one counts any', () => {
+    const a = createEntry({url: 'example.com/a'}, NOW, 'a')
+    const b = createEntry({url: 'example.com/b'}, NOW, 'b')
+    expect(coveredByOtherEntries([a, {...b, paused: true}], 'a')).toBe(false)
+    expect(coveredByOtherEntries([{...a, paused: true}, {...b, paused: true}], 'a')).toBe(true)
+    expect(coveredByOtherEntries([{...a, paused: true}, b], 'a')).toBe(true)
   })
 })
 
@@ -255,6 +267,14 @@ describe('sameSiteIcon and visibleEntries', () => {
     const entries = [createEntry({url: 'example.com'}, NOW, 'a'), createEntry({url: 'cdn.test', rule: true}, NOW, 'r')]
     expect(visibleEntries(entries, false).map((e) => e.id)).toEqual(['a'])
     expect(visibleEntries(entries, true).map((e) => e.id)).toEqual(['a', 'r'])
+  })
+  it('shows a paused rule whose site has no bookmark to resume it from', () => {
+    const site = createEntry({url: 'example.com'}, NOW, 'a')
+    const lone = {...createEntry({url: 'cdn.test', rule: true}, NOW, 'r'), paused: true as const}
+    const sub = {...createEntry({url: 'video.example.com', rule: true}, NOW, 's'), paused: true as const}
+    expect(visibleEntries([site, lone], false).map((e) => e.id)).toEqual(['a', 'r'])
+    // Resumed with its site's bookmark, so it stays hidden.
+    expect(visibleEntries([{...site, paused: true}, sub], false).map((e) => e.id)).toEqual(['a'])
   })
 })
 
@@ -444,6 +464,20 @@ describe('migrateVaultData', () => {
     // Paused alone, its extra host still comes out active.
     const alone = migrateVaultData({version: 4, entries: [a]}).entries
     expect(alone.find((e) => e.rule)?.paused).toBeUndefined()
+  })
+  it('an extra host on a paused entry\'s own site stays paused with it', () => {
+    const page = {
+      ...createEntry({url: 'example.com/p', matchMode: 'exact'}, NOW, 'p'),
+      extraHosts: ['video.example.com', 'cdn.test'],
+      paused: true
+    }
+    const out = migrateVaultData({version: 4, entries: [page]}).entries
+    expect(out.map((e) => [e.id, e.paused === true])).toEqual([
+      ['p', true],
+      // Same site group as `p`: resuming it resumes the rule too.
+      ['p~video.example.com', true],
+      ['p~cdn.test', false]
+    ])
   })
   it('merges entries that only became duplicates in v5 without narrowing protection', () => {
     const exact = {

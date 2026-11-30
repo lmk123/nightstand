@@ -226,10 +226,11 @@ export default function App() {
    * Pauses or resumes the entry's whole site group: an entry alone would
    * still be covered by the others on its site. A paused row resumes its
    * group, an active one pauses it (a backup merge can leave a group partly
-   * paused). Pausing only takes the group out of the match table. Resuming protects it again like a save: the
-   * history and bookmarks gathered while it was paused are wiped (the button
-   * says so), after capturing icons for entries that still have none, and the
-   * address-bar check follows.
+   * paused). Pausing only takes the group out of the match table. Resuming
+   * protects it again like a save: the history and bookmarks gathered while
+   * it was paused are wiped (the button says so), after capturing icons for
+   * entries that still have none, and the address-bar check follows if that
+   * protects something the active entries didn't already.
    */
   async function togglePause(entry: VaultEntry) {
     const current = sessionRef.current
@@ -240,13 +241,14 @@ export default function App() {
       return
     }
     const group = await Promise.all(groupOf(current.data.entries, entry.id).map(withIcon))
+    const widens = group.some((e) => e.paused && protectsNew(current.data.entries, e))
     const icons = new Map(group.flatMap((e) => (e.icon ? [[e.id, e.icon] as const] : [])))
     const saved = await update((data) => setGroupPaused(setEntryIcons(data, icons), entry.id, false))
     if (!saved) return
     await protect(group)
     // Only if the list is still showing: don't pull the user out of another view.
     setView((view) =>
-      view.name === 'vault' && wantsSaveCheck(true, saved.data) ? {name: 'vault', notice: 'saveCheck'} : view
+      view.name === 'vault' && wantsSaveCheck(widens, saved.data) ? {name: 'vault', notice: 'saveCheck'} : view
     )
   }
 
@@ -367,8 +369,13 @@ export default function App() {
           onSave={async (saved, before, skipNoticeFromNow) => {
             const isNew = before === undefined
             const vaultBefore = (sessionRef.current ?? session).data.entries
-            // A new entry on a paused site joins it paused (the site stays paused as a whole).
-            const joinsPaused = isNew && joinsPausedGroup(vaultBefore, saved.url)
+            const wasPaused = !isNew && vaultBefore.find((e) => e.id === before.id)?.paused === true
+            // An entry that lands on a paused site, new or moved to another
+            // host, joins it paused (the site stays paused as a whole).
+            const joinsPaused =
+              !wasPaused &&
+              (isNew || hostOf(before.url) !== hostOf(saved.url)) &&
+              joinsPausedGroup(vaultBefore, saved.url, before?.id)
             // Before the purge below: Chrome drops a site's cached icon with its
             // history. Another entry on the same site may have one already, and
             // on a protected site there is no cached one left to capture.
@@ -379,7 +386,9 @@ export default function App() {
             }
             if (joinsPaused) entry = {...entry, paused: true}
             const savedSession = await update((data) => {
-              const next = isNew ? addEntry(data, entry) : replaceEntry(data, entry)
+              let next = isNew ? addEntry(data, entry) : replaceEntry(data, entry)
+              // `replaceEntry` keeps the stored pause state; joining a paused site changes it.
+              if (joinsPaused && !isNew) next = setGroupPaused(next, entry.id, true)
               return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
             })
             if (!savedSession) return

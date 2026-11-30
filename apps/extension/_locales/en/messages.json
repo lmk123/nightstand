@@ -48,7 +48,7 @@
     "message": "Rule"
   },
   "savedOnPausedSite": {
-    "message": "This site is paused, so the new entry is paused too. Resume the site in the list to protect it."
+    "message": "This site is paused, so this entry is paused too. Resume the site in the list to protect it."
   },
   "listViewTitle": {
     "message": "View"
@@ -58,6 +58,9 @@
   },
   "listViewShowRules": {
     "message": "Show rule entries"
+  },
+  "groupReveal": {
+    "message": "Show domain"
   },
   "delete": {
     "message": "Delete"

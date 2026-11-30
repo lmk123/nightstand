@@ -109,6 +109,21 @@ describe('mergeEntries', () => {
     expect(mergeEntries([], [base('y', 'https://example.org/', paused)]).entries[0]?.paused).toBe(true)
   })
 
+  it('a new entry on a site paused here joins it paused', () => {
+    const paused = {paused: true as const}
+    const result = mergeEntries(
+      [base('a', 'https://example.com/a', paused), base('b', 'https://example.org/')],
+      [base('x', 'https://example.com/x'), base('y', 'https://mail.example.org/'), base('z', 'https://example.net/')]
+    )
+    expect(result.entries.map((e) => [e.id, e.paused === true])).toEqual([
+      ['a', true],
+      ['b', false],
+      ['x', true],
+      ['y', false],
+      ['z', false]
+    ])
+  })
+
   it('a newer duplicate without an icon keeps the current icon', () => {
     const icon = 'data:image/png;base64,iVBORw0KGgo='
     const current = [base('a', 'https://example.com/', {icon})]

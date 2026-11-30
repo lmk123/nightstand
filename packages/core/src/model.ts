@@ -240,15 +240,16 @@ export function entryCoversUrl(entry: EntryScope, url: string): boolean {
 
 /**
  * Would entry `id`'s scope still be protected without it: does another entry
- * on its own cover everything it does? Paused state is ignored, so deleting
- * an entry of a paused site gives the same answer as when it is active.
+ * on its own cover everything it does? For a paused entry any other entry
+ * counts (its site comes back as a whole on resume); for an active one only
+ * active entries do, as a paused one protects nothing until resumed.
  * Checked against one entry at a time (see `widensScope`), so a scope only
  * several entries cover together counts as not covered.
  */
 export function coveredByOtherEntries(entries: readonly VaultEntry[], id: string): boolean {
   const target = entries.find((e) => e.id === id)
   if (!target) return true
-  return entries.some((e) => e.id !== id && !widensScope(e, target))
+  return entries.some((e) => e.id !== id && (target.paused || !e.paused) && !widensScope(e, target))
 }
 
 /**
@@ -352,9 +353,11 @@ export function isGroupPaused(entries: readonly VaultEntry[], id: string): boole
 /**
  * Would a new entry at `url` join a paused site: is there a group it joins,
  * and is every entry in it paused? A new entry can merge groups (`ex.com`
- * joins `a.ex.com` and `b.ex.com`); then all of them must be paused.
+ * joins `a.ex.com` and `b.ex.com`); then all of them must be paused. Pass
+ * `ignoreId` for an entry being moved to `url`, so it doesn't count itself.
  */
-export function joinsPausedGroup(entries: readonly VaultEntry[], url: string): boolean {
+export function joinsPausedGroup(entries: readonly VaultEntry[], url: string, ignoreId?: string): boolean {
+  if (ignoreId !== undefined) entries = entries.filter((e) => e.id !== ignoreId)
   const hosts = hostSet(entries)
   const host = hostOf(url)
   if (!host) return false
@@ -410,9 +413,15 @@ export function activeEntries<T extends {paused?: boolean}>(entries: readonly T[
   return entries.filter((e) => !e.paused)
 }
 
-/** The entries the list shows: rule entries only when `showRules`. */
+/**
+ * The entries the list shows: rule entries only when `showRules`, except a
+ * paused rule whose site has no bookmark to resume it from (a rule alone on
+ * its site, or a bookmark kept as a rule while paused). Hidden, it would stay
+ * unprotected unnoticed.
+ */
 export function visibleEntries(entries: readonly VaultEntry[], showRules: boolean): VaultEntry[] {
-  return showRules ? [...entries] : entries.filter((e) => !e.rule)
+  if (showRules) return [...entries]
+  return entries.filter((e) => !e.rule || (e.paused && groupOf(entries, e.id).every((g) => g.rule)))
 }
 
 /**
@@ -552,10 +561,8 @@ function pickEntry(e: EntryCommon, icon?: unknown, paused?: unknown, rule?: unkn
  * the same old payload twice gives the same vault. A host the entry itself
  * already protects is skipped.
  *
- * Rules start active even when their entry was paused: a rule's host is its
- * own site group, so resuming the entry's site wouldn't resume it, and a
- * hidden paused rule would stay unprotected unnoticed. Like a dropped
- * `paused`, this only widens protection.
+ * Rules take their entry's `paused`; `resumeLoneRules` then resumes those
+ * that ended up outside a paused bookmark's site.
  */
 function withExtraHostRules(e: EntryCommon & {extraHosts: readonly string[]}, main: VaultEntry): VaultEntry[] {
   const out = [main]
@@ -570,10 +577,28 @@ function withExtraHostRules(e: EntryCommon & {extraHosts: readonly string[]}, ma
       matchMode: 'site',
       createdAt: e.createdAt,
       openCount: 0,
-      rule: true
+      rule: true,
+      ...(main.paused ? {paused: true as const} : {})
     })
   }
   return out
+}
+
+/**
+ * A paused rule stays paused only when its site group also has a paused
+ * bookmark: resuming that site from the list resumes the rule with it. Any
+ * other (an extra host on another domain becomes its own group) starts
+ * active, so it isn't left paused with no row the user would resume it
+ * from. Like a dropped `paused`, this only widens protection.
+ */
+function resumeLoneRules(entries: VaultEntry[]): VaultEntry[] {
+  return entries.map((e) => {
+    if (!e.rule || !e.paused) return e
+    if (groupOf(entries, e.id).some((g) => !g.rule && g.paused)) return e
+    const next = {...e}
+    delete next.paused
+    return next
+  })
 }
 
 /**
@@ -647,7 +672,9 @@ export function migrateVaultData(raw: unknown): VaultData {
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV4)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
-      entries = mergeDuplicates(raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e, e.icon, e.paused))))
+      entries = resumeLoneRules(
+        mergeDuplicates(raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e, e.icon, e.paused))))
+      )
       break
     case 5:
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntry)) {
