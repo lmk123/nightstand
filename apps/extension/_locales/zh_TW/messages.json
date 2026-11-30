@@ -36,22 +36,13 @@
     "message": "編輯"
   },
   "pauseEntry": {
-    "message": "暫停：暫時不遮住、也不刪除這個網站的瀏覽記錄"
+    "message": "暫停保護這個網站：暫時不遮住、也不刪除它的瀏覽記錄"
   },
   "resumeEntry": {
-    "message": "恢復：會再刪除一次這個網站的瀏覽記錄和書籤"
+    "message": "恢復保護：會再把這個網站的瀏覽記錄和書籤移進 Nightstand 並刪除"
   },
   "entryPaused": {
     "message": "已暫停"
-  },
-  "pauseOverlap": {
-    "message": "已暫停，但 $TITLES$ 仍在保護這個網站的部分或全部網址，這些網址仍會被遮住、瀏覽記錄仍會被刪除。要完全暫停，請把它們也暫停。",
-    "placeholders": {
-      "titles": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
   },
   "listLocale": {
     "message": "zh-TW"
@@ -72,28 +63,10 @@
     "message": "儲存前請確認"
   },
   "saveNoticeSite": {
-    "message": "確認儲存後，會立即刪除這個網站（含所有子網域）的："
-  },
-  "saveNoticeSiteExtra": {
-    "message": "確認儲存後，會立即刪除這個網站和 $COUNT$ 個附加網域（都含所有子網域）的：",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
+    "message": "確認儲存後，開始保護這個網站（含所有子網域），並把它的以下內容移進 Nightstand、從瀏覽器刪除："
   },
   "saveNoticeExact": {
-    "message": "確認儲存後，會立即刪除這個網址的："
-  },
-  "saveNoticeExactExtra": {
-    "message": "確認儲存後，會立即刪除這個網址，以及 $COUNT$ 個附加網域（含所有子網域）的：",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
+    "message": "確認儲存後，開始保護這個網址，並把它的以下內容移進 Nightstand、從瀏覽器刪除："
   },
   "saveNoticeHistory": {
     "message": "$COUNT$ 個網頁的瀏覽記錄",
@@ -114,7 +87,7 @@
     }
   },
   "saveNoticeAutoClean": {
-    "message": "儲存後，以後每次造訪都會自動刪除瀏覽記錄"
+    "message": "以後每次造訪都會自動從瀏覽器的歷史記錄中刪除，改記在 Nightstand 的「歷史」裡"
   },
   "saveNoticeCover": {
     "message": "開啟它的網頁時會先遮住頁面，按「顯示頁面」後才顯示（可隨時關閉增強模式）"
@@ -123,7 +96,7 @@
     "message": "開啟它的網頁時會先遮住頁面並靜音，按「顯示頁面」後才顯示（可隨時關閉增強模式）"
   },
   "saveNoticeEffects": {
-    "message": "刪除後無法復原，網址列中來自它們的建議也會跟著消失。Cookie、快取和下載記錄不受影響。"
+    "message": "超過 90 天的瀏覽記錄不會保留。網址列中來自它們的建議也會跟著消失。Cookie、快取和下載記錄不受影響。"
   },
   "saveCheckTitle": {
     "message": "已儲存。請馬上檢查一下網址列"
@@ -135,7 +108,7 @@
     "message": "這個網站的分頁還開著時，出現「切換到這個分頁」的建議是正常的，關掉分頁再試。"
   },
   "saveCheckIfStill": {
-    "message": "如果還有：看那條建議的網址，網域不一樣就把它加進這個項目的「附加網域」；也可以用方向鍵選取它，按 Shift+Delete（Mac 上是 Shift+Fn+Delete）刪掉。"
+    "message": "如果還有：看那條建議的網址，網域不一樣就到「設定 → 受保護的網站」裡把它加上；也可以用方向鍵選取它，按 Shift+Delete（Mac 上是 Shift+Fn+Delete）刪掉。"
   },
   "saveCheckDismiss": {
     "message": "知道了"
@@ -221,6 +194,15 @@
   "vaultTitle": {
     "message": "收藏"
   },
+  "tabsLabel": {
+    "message": "顯示"
+  },
+  "tabBookmarks": {
+    "message": "書籤"
+  },
+  "tabHistory": {
+    "message": "歷史"
+  },
   "vaultOpen": {
     "message": "開啟"
   },
@@ -230,8 +212,23 @@
   "vaultEmpty": {
     "message": "還沒有收藏。可以新增目前的分頁，或手動輸入網址。"
   },
+  "historyEmpty": {
+    "message": "還沒有歷史記錄。造訪受保護的網站後會記在這裡（保留 90 天），不會出現在瀏覽器的歷史記錄裡。"
+  },
+  "historyAddBookmark": {
+    "message": "加入書籤"
+  },
+  "historyDelete": {
+    "message": "從歷史中刪除"
+  },
+  "historyClear": {
+    "message": "清除歷史"
+  },
+  "historyClearConfirm": {
+    "message": "確認清除"
+  },
   "noMatches": {
-    "message": "沒有符合的項目"
+    "message": "沒有符合的結果"
   },
   "vaultKeysHint": {
     "message": "↑↓ 選擇　↵ 開啟",
@@ -247,10 +244,10 @@
     "message": "目前的分頁不是一般網頁，無法新增。"
   },
   "entryAddTitle": {
-    "message": "新增連結"
+    "message": "新增書籤"
   },
   "entryEditTitle": {
-    "message": "編輯連結"
+    "message": "編輯書籤"
   },
   "fieldUrl": {
     "message": "網址"
@@ -262,25 +259,19 @@
     "message": "未命名"
   },
   "fieldMatchMode": {
-    "message": "清除範圍"
+    "message": "保護範圍"
+  },
+  "bookmarkCoveredPaused": {
+    "message": "這個網站已暫停保護：書籤會儲存，但恢復保護之前，不會遮住頁面，也不會刪除瀏覽記錄。"
+  },
+  "bookmarkCoveredActive": {
+    "message": "這個網址已受保護。"
   },
   "matchSite": {
     "message": "整個網站（含所有子網域）"
   },
   "matchExact": {
     "message": "僅此網址"
-  },
-  "fieldExtraHosts": {
-    "message": "附加網域（$COUNT$）",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
-  "fieldExtraHostsHint": {
-    "message": "每行一個網域，含所有子網域，也可以直接貼上網址。用於這個網站會跳轉過去的其他網域，例如付款頁面、播放影片的網域；它們的記錄會一起刪除。"
   },
   "errInvalidUrl": {
     "message": "請輸入以 http 或 https 開頭的網址"
@@ -294,26 +285,70 @@
       }
     }
   },
-  "errDuplicatePaused": {
-    "message": "已經收藏過，但處於暫停狀態：$TITLE$。要保護它，請在清單中恢復。",
-    "placeholders": {
-      "title": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
-  },
-  "errExtraHost": {
-    "message": "無法辨識的網域：$TEXT$",
-    "placeholders": {
-      "text": {
-        "content": "$1",
-        "example": "ftp://x"
-      }
-    }
-  },
   "settingsTitle": {
     "message": "設定"
+  },
+  "sitesTitle": {
+    "message": "受保護的網站"
+  },
+  "sitesEmpty": {
+    "message": "還沒有受保護的網站。新增書籤時會自動加上它的網站，也可以在這裡直接新增。"
+  },
+  "sitesAdd": {
+    "message": "新增網站"
+  },
+  "siteDeleteText": {
+    "message": "不再保護 $SITE$？只受它保護的 $BOOKMARKS$ 個書籤和 $HISTORY$ 筆歷史記錄也會一起刪除。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "2"
+      },
+      "history": {
+        "content": "$3",
+        "example": "5"
+      }
+    }
+  },
+  "ruleAddTitle": {
+    "message": "新增受保護的網站"
+  },
+  "fieldRule": {
+    "message": "網域或網址"
+  },
+  "fieldRuleHint": {
+    "message": "例如這個網站會跳去的其他網域：付款頁面、播放影片的網域。"
+  },
+  "errRuleExists": {
+    "message": "已在清單中：$SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "errRuleExistsPaused": {
+    "message": "已在清單中，但處於暫停狀態：$SITE$。要保護它，請恢復。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "errRuleCovered": {
+    "message": "已經受保護：包含在 $SITE$ 裡。",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
   },
   "newPassLabel": {
     "message": "新密語"
@@ -370,7 +405,7 @@
     "message": "儲存網址"
   },
   "saveNoticeSetting": {
-    "message": "儲存前提醒：會立即刪除該網站或網址的瀏覽記錄和書籤"
+    "message": "儲存前提醒：開始保護新網站時，會把它的瀏覽記錄和書籤移出瀏覽器"
   },
   "saveCheckSetting": {
     "message": "儲存後提醒：馬上檢查網址列裡還有沒有這個網站"
@@ -484,7 +519,7 @@
     "message": "匯入備份"
   },
   "backupImportHint": {
-    "message": "備份中的項目會合併進目前的清單，重複的網址保留較新的一筆。目前的密語和復原碼不變。和儲存項目時一樣，匯入網站的歷史記錄和書籤會被刪除。"
+    "message": "備份中的書籤、受保護的網站和歷史記錄會合併進目前的資料，重複的保留較新的一份。目前的密語和復原碼不變。和保護新網站時一樣，新保護的網站在瀏覽器裡的記錄和書籤會移進 Nightstand 後刪除。"
   },
   "backupChooseFile": {
     "message": "選擇備份檔案"
@@ -505,7 +540,7 @@
     "message": "匯入"
   },
   "backupImported": {
-    "message": "匯入完成：新增 $ADDED$ 筆，更新 $UPDATED$ 筆。",
+    "message": "匯入完成：書籤新增 $ADDED$ 個、更新 $UPDATED$ 個，網站新增 $RULES$ 個，歷史新增 $HISTORY$ 筆。",
     "placeholders": {
       "added": {
         "content": "$1",
@@ -513,7 +548,15 @@
       },
       "updated": {
         "content": "$2",
-        "example": "1"
+        "example": "3"
+      },
+      "rules": {
+        "content": "$3",
+        "example": "3"
+      },
+      "history": {
+        "content": "$4",
+        "example": "3"
       }
     }
   },
@@ -539,7 +582,7 @@
     "message": "注意：匯出的檔案沒有加密"
   },
   "plainExportWarning": {
-    "message": "任何能開啟這個檔案的人都能看到你收藏的所有網址和標題。檔案也會出現在瀏覽器的下載記錄裡。只在確實需要時匯出，用完請立即刪除。"
+    "message": "任何能開啟這個檔案的人都能看到你收藏的所有書籤和受保護的網站（歷史記錄不會匯出）。檔案也會出現在瀏覽器的下載記錄裡。只在確實需要時匯出，用完請立即刪除。"
   },
   "plainExportConfirm": {
     "message": "我了解，仍要匯出"
@@ -578,7 +621,7 @@
     "message": "匯入後刪除原書籤"
   },
   "bmImported": {
-    "message": "已匯入 $COUNT$ 筆，並清除了這些網站的瀏覽記錄。",
+    "message": "已匯入 $COUNT$ 個書籤，並清除了新保護網站的瀏覽記錄。",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -587,11 +630,11 @@
     }
   },
   "bmImportPausedSkipped": {
-    "message": "另有 $COUNT$ 個網站已在清單中但處於暫停狀態，沒有匯入，書籤保留，瀏覽記錄也沒有清除；要保護它們，請在清單中恢復。",
+    "message": "其中 $COUNT$ 個所在的網站處於暫停保護狀態：已匯入，但原書籤保留、瀏覽記錄沒有清除；要保護它們，請恢復保護。",
     "placeholders": {
       "count": {
         "content": "$1",
-        "example": "2"
+        "example": "3"
       }
     }
   },
@@ -617,7 +660,7 @@
     "message": "「整個網站」和「僅此網址」有什麼不同？"
   },
   "faqMatchIntro": {
-    "message": "假設新增的網址是 example.com/docs/guide，之後造訪下面這些網址時，歷史記錄會不會被刪掉："
+    "message": "假設保護的網址是 example.com/docs/guide，之後造訪下面這些網址時，歷史記錄會不會被刪掉："
   },
   "faqColUrl": {
     "message": "造訪的網址"
@@ -648,35 +691,53 @@
   "faqMatchTip": {
     "message": "想讓網址列完全不再建議這個網站，請選「整個網站」。"
   },
-  "faqExtraLink": {
-    "message": "附加網域是什麼？怎麼找？"
+  "faqSitesLink": {
+    "message": "受保護的網站是什麼？"
   },
-  "faqExtraQ": {
-    "message": "「附加網域」是什麼？怎麼找到要填的網域？"
+  "faqSitesQ": {
+    "message": "書籤和「受保護的網站」是什麼關係？網站用到的其他網域怎麼加？"
   },
-  "faqExtra1": {
+  "faqSites0": {
+    "message": "保護是按網站設定的，不是按書籤。書籤的網址落在「設定 → 受保護的網站」裡某個網站的範圍內，它就受保護；為還沒受保護的網站新增書籤時，會順便把這個網站加進去。刪除書籤不影響保護；暫停一個書籤，暫停的是它所在的網站，同一網站的其他書籤也一起暫停。"
+  },
+  "faqSites1": {
     "message": "有些網站會把你帶到別的網域：付款時跳到專門的付款頁面，播放影片時直接開啟影片伺服器的網址（例如 video.twimg.com）。這些網域不屬於網站本身，「整個網站」管不到，它們的記錄會留在歷史裡，網址列照樣會建議。"
   },
-  "faqExtra2": {
-    "message": "把它們填進項目的「附加網域」，每行一個。附加網域一律按「整個網站」處理，含所有子網域，和項目本身選哪種範圍無關：儲存時刪除它們既有的瀏覽記錄和書籤，以後每次造訪也會自動刪除，鎖定時照常。"
+  "faqSites2": {
+    "message": "在「設定 → 受保護的網站 → 新增網站」裡把它們加上，選「整個網站」（含所有子網域）：它們既有的瀏覽記錄和書籤會移進 Nightstand 後刪除，以後每次造訪也會自動刪除，鎖定時照常。"
   },
-  "faqExtraFindTitle": {
+  "faqSitesFindTitle": {
     "message": "怎麼找到這些網域"
   },
-  "faqExtraFind1": {
+  "faqSitesFind1": {
     "message": "在網址列開啟 chrome://history（Firefox 上是「瀏覽紀錄」視窗：Windows 按 Ctrl+Shift+H，Mac 按 ⌘⇧H），在搜尋框裡輸入："
   },
-  "faqExtraFind2": {
+  "faqSitesFind2": {
     "message": "網站的網域，例如 example.com：找出網址裡帶有這個網域的記錄；"
   },
-  "faqExtraFind3": {
+  "faqSitesFind3": {
     "message": "網站名稱或頁面標題裡的詞：跳到別的網域的頁面，標題裡往往還帶著網站名稱，網址卻是另一個網域。"
   },
-  "faqExtraFind4": {
+  "faqSitesFind4": {
     "message": "看每筆結果旁邊顯示的網域，和網站本身不一樣的就是要填的附加網域。也可以複製那筆記錄的網址直接貼進來，儲存時會自動取出網域。"
   },
-  "faqExtraTip": {
-    "message": "最好在新增項目之前先查：儲存後網站本身的記錄已經刪掉，只能靠標題裡的詞去找。另外別填常用的大型網站（例如 google.com）：它和所有子網域的記錄都會被刪除。"
+  "faqSitesTip": {
+    "message": "最好在保護網站本身之前先查：保護之後，它在瀏覽器裡的記錄已經移走，只能靠標題裡的詞去找。另外別新增常用的大型網站（例如 google.com）：它和所有子網域的記錄都會被刪除。"
+  },
+  "faqHistoryLink": {
+    "message": "「歷史」記了什麼？"
+  },
+  "faqHistoryQ": {
+    "message": "「歷史」記了什麼？怎麼記的？"
+  },
+  "faqHistory1": {
+    "message": "在分頁裡開啟的受保護網站的每個網頁，都會記在「歷史」裡，最新的在最上面，方便接著上次看到的地方繼續。同一個網址只記一筆，顯示最後一次造訪的時間。無痕視窗不會記錄。"
+  },
+  "faqHistory2": {
+    "message": "歷史記錄保留 90 天，和書籤一樣加密儲存，不會出現在瀏覽器自己的歷史記錄裡。保護一個新網站時，它在瀏覽器裡最近 90 天的記錄會先移到這裡。隨時可以點「清除歷史」清掉。"
+  },
+  "faqHistory3": {
+    "message": "清單鎖定時，造訪記錄先以另一把公鑰加密後暫存，下次解鎖時再併入「歷史」。鎖定狀態下 Nightstand 只能往裡加，自己也讀不出來。"
   },
   "faqCoverLink": {
     "message": "增強模式是什麼？"
@@ -709,13 +770,13 @@
     "message": "所有資料只儲存在這台電腦的瀏覽器裡，不會上傳到任何地方。"
   },
   "faqStore2": {
-    "message": "你的清單（網址、標題、附加網域）以 AES-256-GCM 加密。解開它的金鑰只在解鎖後的彈出視窗記憶體裡，關閉彈出視窗就銷毀，從不寫入磁碟。"
+    "message": "你的書籤、受保護的網站和歷史記錄以 AES-256-GCM 加密。解開它們的金鑰只在解鎖後的彈出視窗記憶體裡，關閉彈出視窗就銷毀，從不寫入磁碟。"
   },
   "faqStore3": {
     "message": "密語和復原碼各自經過 PBKDF2（60 萬次運算）換算出一把鑰匙，用來解開那個金鑰。加密本身無法直接破解，能被攻擊的只有密語。"
   },
   "faqStore4": {
-    "message": "有一點需要知道：為了鎖定時也能清除歷史記錄，擴充功能另外存了一份「哪些網站要清除」的比對表。它只儲存加鹽雜湊，直接看不出網址；但拿到瀏覽器資料的人可以拿常見網站清單逐一比對，確認你是否新增了某個知名網站，也能看出項目數量。標題不會因此外洩。"
+    "message": "有一點需要知道：為了鎖定時也能清除歷史記錄，擴充功能另外存了一份「哪些網站要清除」的比對表。它只儲存加鹽雜湊，直接看不出網址；但拿到瀏覽器資料的人可以拿常見網站清單逐一比對，確認你是否新增了某個知名網站，也能看出項目數量。標題不會因此外洩。鎖定時的造訪記錄先以另一把公鑰加密暫存，下次解鎖時併入歷史：擴充功能自己只能往裡加、讀不出來，旁人也只能看出暫存了幾筆。"
   },
   "faqStore5": {
     "message": "Nightstand 防的是旁人：投影、分享螢幕、有人湊過來看。它防不了能完全控制這台電腦的人，也管不到 Google 帳戶的活動記錄、DNS 和網路層面的記錄。"

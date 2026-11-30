@@ -1,4 +1,4 @@
-import {addressVariants, entryCoversUrl, entrySiteHosts, hostOf, type VaultEntry} from '@nightstand/core'
+import {addressVariants, hostOf, purgeTargets, ruleCoversUrl, ruleHost, type Rule, type Visit} from '@nightstand/core'
 
 const SEARCH_PAGE = 1000
 
@@ -27,30 +27,35 @@ export async function* historySince(startTime: number, text = ''): AsyncGenerato
 }
 
 /**
- * How many pages (distinct URLs) in history the entry covers — what saving it
- * is about to delete. Mirrors the background purge: a search by each host
- * (its own and its extra hosts), plus the addresses it deletes directly (each
- * site root or the exact URL, and the scheme / `www.` variants of everything
- * found), counted when they have visits — redirect hops that no search
- * returns.
+ * What the browser's history holds for these rules — what protecting them is
+ * about to delete. Mirrors the background purge: a search by each rule's
+ * host, plus the addresses it deletes directly (each site root or the exact
+ * URL, and the scheme / `www.` variants of everything found).
+ *
+ * `visits`: the pages a search finds, to keep in the vault's own history
+ * before they go. `count`: how many addresses will be deleted, including
+ * redirect hops that no search returns (those have no title worth keeping).
  */
-export async function countHistoryFor(entry: VaultEntry): Promise<number> {
-  const host = hostOf(entry.url)
-  if (!host) return 0
-  const siteHosts = entrySiteHosts(entry)
-  const found = new Set<string>()
-  for (const term of new Set([host, ...siteHosts])) {
+export async function collectHistoryFor(rules: readonly Rule[]): Promise<{visits: Visit[]; count: number}> {
+  const covered = (url: string) => rules.some((rule) => ruleCoversUrl(rule, url))
+  const found = new Map<string, chrome.history.HistoryItem>()
+  const terms = new Set(rules.map(ruleHost).filter((h): h is string => h !== null))
+  for (const term of terms) {
     for await (const item of historySince(0, term)) {
-      if (item.url && entryCoversUrl(entry, item.url)) found.add(item.url)
+      if (item.url && covered(item.url)) found.set(item.url, item)
     }
   }
-  const roots = siteHosts.map((h) => `https://${h}/`)
-  if (entry.matchMode === 'exact') roots.push(entry.url)
-  const direct = new Set(roots.flatMap(addressVariants))
-  for (const url of found) for (const variant of addressVariants(url)) direct.add(variant)
+  const {hosts, urls} = purgeTargets(rules)
+  const direct = new Set([...hosts.map((h) => `https://${h}/`), ...urls].flatMap(addressVariants))
+  for (const url of found.keys()) for (const variant of addressVariants(url)) direct.add(variant)
   let count = found.size
   for (const url of direct) {
     if (!found.has(url) && (await chrome.history.getVisits({url})).length > 0) count++
   }
-  return count
+  const visits = [...found.values()].flatMap((item): Visit[] =>
+    item.url && hostOf(item.url)
+      ? [{url: item.url, title: item.title ?? '', at: item.lastVisitTime ?? 0, count: item.visitCount ?? 1}]
+      : []
+  )
+  return {visits, count}
 }

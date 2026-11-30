@@ -142,7 +142,7 @@ export async function handleVisited(url: string): Promise<void> {
 }
 
 /**
- * Newly protected entries: wipe their existing history. Hosts/URLs come from
+ * Newly protected rules: wipe their existing history. Hosts/URLs come from
  * the popup in memory only. The match table was written just before this
  * message, so read it fresh instead of trusting the cache.
  *
@@ -150,7 +150,7 @@ export async function handleVisited(url: string): Promise<void> {
  * by address: typing the bare domain can leave only redirect hops behind,
  * which no search returns but the address bar still suggests.
  */
-export async function purgeEntries(hosts: string[], urls: string[]): Promise<void> {
+export async function purgeRules(hosts: string[], urls: string[]): Promise<void> {
   invalidateMatcher()
   const matcher = await getMatcher()
   const terms = new Set<string>()

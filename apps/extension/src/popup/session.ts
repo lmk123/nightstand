@@ -1,17 +1,27 @@
 import {
+  addVisits,
   buildMatchTable,
+  generateTrayKey,
   looksLikeRecoveryCode,
+  makeStamp,
   newMatchSalt,
+  openTrayItem,
   openVault,
   sameMatchTable,
   sealVault,
+  setBookmarkIcons,
+  trayItemId,
+  trayPublicKey,
   unlockWithPassphrase,
   unlockWithRecoveryCode,
   type MatchTable,
   type StoredVault,
-  type VaultData
+  type VaultData,
+  type Visit
 } from '@nightstand/core'
-import {loadIndex, saveIndex, saveShelfAndIndex} from '@/platform/storage'
+import {findMissingIcons} from '@/platform/favicon'
+import {sendToBackground} from '@/platform/messages'
+import {loadIndex, loadStamp, loadTray, saveIndex, saveShelfAndIndex, saveStamp} from '@/platform/storage'
 
 /**
  * An unlocked vault. Lives only in the popup's memory: closing the popup
@@ -34,7 +44,7 @@ export async function openSession(stored: StoredVault, dek: CryptoKey): Promise<
 
 /** The match table for `data`, and whether it differs from what is stored. */
 async function rebuildIndex(session: Session, data: VaultData): Promise<{index: MatchTable; changed: boolean}> {
-  const index = await buildMatchTable(data.entries, session.salt)
+  const index = await buildMatchTable(data.rules, session.salt)
   return {index, changed: !session.index || !sameMatchTable(session.index, index)}
 }
 
@@ -66,6 +76,44 @@ export async function syncIndex(session: Session): Promise<Session> {
   const {index, changed} = await rebuildIndex(session, session.data)
   if (changed) await saveIndex(index)
   return {...session, index}
+}
+
+/**
+ * Everything unlocking catches up on, in one commit before the list shows (so
+ * no edit can race it):
+ * - a tray key for a vault that has none yet (one from an older build);
+ * - the visits the background sealed into the tray while locked, merged into
+ *   the history (which is pruned too); the background then drops them;
+ * - icons for bookmarks saved without one, cached by a visit since.
+ * Then the stored public key (`stamp`) is made to match the vault's, and the
+ * match table is synced (see `syncIndex`).
+ */
+export async function catchUpOnUnlock(session: Session): Promise<Session> {
+  let data = session.data
+  const trayKey = data.trayKey ?? (await generateTrayKey())
+  let changed = data.trayKey === undefined
+  data = {...data, trayKey}
+
+  const tray = await loadTray()
+  const records = await Promise.all(tray.map((item) => openTrayItem(trayKey, item)))
+  const visits = records.flatMap((r): Visit[] => (r ? [{url: r.url, title: r.title, at: r.at}] : []))
+  const before = data.history
+  data = addVisits(data, visits, Date.now())
+  changed ||= data.history.length !== before.length || data.history.some((h, i) => h !== before[i])
+
+  const icons = await findMissingIcons(data.bookmarks)
+  if (icons.size > 0) {
+    data = setBookmarkIcons(data, icons)
+    changed = true
+  }
+
+  let current = changed ? await commit(session, data) : session
+  // Every record goes, the ones that don't open too: no key will ever open them.
+  if (tray.length > 0) sendToBackground({type: 'drained', ids: tray.map(trayItemId)}).catch(console.error)
+  // After the commit: the stamp must never name a key the stored vault lacks.
+  if ((await loadStamp()) !== trayPublicKey(trayKey)) await saveStamp(makeStamp(trayKey))
+  current = await syncIndex(current)
+  return current
 }
 
 export interface UnlockResult {

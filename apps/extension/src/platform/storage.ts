@@ -3,10 +3,14 @@ import {
   parseDecoyConfig,
   parseMatchTable,
   parsePrefs,
+  parseStamp,
+  parseTray,
   type DecoyConfig,
   type MatchTable,
   type Prefs,
-  type StoredVault
+  type Stamp,
+  type StoredVault,
+  type TrayItem
 } from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
 
@@ -19,6 +23,10 @@ import {serialQueue} from '@/lib/concurrency'
  * - `links`    decoy links + icon (plaintext, needed while locked; the page script reads it on a page it covers, for the icon)
  * - `state`    background bookkeeping (written by the background)
  * - `prefs`    cover / mute preferences (plaintext, needed while locked)
+ * - `stamp`    the vault's tray public key (written by the popup)
+ * - `tray`     visits to protected pages sealed with that key while locked,
+ *              waiting for the next unlock (written only by the background,
+ *              which can add records but not read them; see core `crypto/tray.ts`)
  *
  * The vault key is never stored anywhere. Before changing the stored vault
  * format, read packages/core/.claude/rules/storage/versioning.md.
@@ -31,7 +39,9 @@ const KEY = {
   index: 'index',
   links: 'links',
   state: 'state',
-  prefs: 'prefs'
+  prefs: 'prefs',
+  stamp: 'stamp',
+  tray: 'tray'
 } as const
 
 export const STORAGE_KEYS = KEY
@@ -80,9 +90,28 @@ export async function saveIndex(index: MatchTable): Promise<void> {
 export async function saveInitialSetup(
   shelf: StoredVault,
   index: MatchTable,
-  links: DecoyConfig
+  links: DecoyConfig,
+  stamp: Stamp
 ): Promise<void> {
-  await chrome.storage.local.set({[KEY.shelf]: shelf, [KEY.index]: index, [KEY.links]: links})
+  await chrome.storage.local.set({[KEY.shelf]: shelf, [KEY.index]: index, [KEY.links]: links, [KEY.stamp]: stamp})
+}
+
+/** The tray public key, or null when it is missing or malformed. */
+export async function loadStamp(): Promise<string | null> {
+  return parseStamp(await get(KEY.stamp))
+}
+
+export async function saveStamp(stamp: Stamp): Promise<void> {
+  await chrome.storage.local.set({[KEY.stamp]: stamp})
+}
+
+/** The sealed visits waiting in the tray. Only the background writes it. */
+export async function loadTray(): Promise<TrayItem[]> {
+  return parseTray(await get(KEY.tray))
+}
+
+export async function saveTray(items: readonly TrayItem[]): Promise<void> {
+  await chrome.storage.local.set({[KEY.tray]: items})
 }
 
 export async function loadLinks(): Promise<DecoyConfig> {

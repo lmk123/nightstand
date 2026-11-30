@@ -5,7 +5,7 @@ import {
   BACKUP_EXTENSION,
   createBackup,
   isCoreError,
-  mergeEntries,
+  mergeVault,
   openBackup,
   parseBackup,
   serializeBackup,
@@ -89,7 +89,7 @@ export function Backup({
         const data = await openBackup(backup, secret)
         if (!current()) return
         if (!data) return setError(t('errBackupSecret'))
-        merged = mergeEntries(session.data.entries, data.entries)
+        merged = mergeVault(session.data, data, Date.now())
       } catch (e) {
         // The file itself parsed, so a newer payload only shows up here, after decrypting.
         if (current()) setError(isCoreError(e, 'unsupported-version') ? t('errBackupNewer') : t('errBackupInvalid'))
@@ -215,7 +215,13 @@ export function Backup({
             {error && <p className="text-destructive text-xs">{error}</p>}
             {result && (
               <p className="bg-accent text-accent-foreground rounded-[10px] p-2.5 text-xs">
-                {t('backupImported', String(result.added), String(result.updated))}
+                {t(
+                  'backupImported',
+                  String(result.bookmarks.added),
+                  String(result.bookmarks.updated),
+                  String(result.rules.added),
+                  String(result.history.added)
+                )}
               </p>
             )}
           </div>

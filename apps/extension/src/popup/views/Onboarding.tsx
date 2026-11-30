@@ -7,8 +7,12 @@ import {
   createVault,
   defaultDecoyConfig,
   emptyVaultData,
+  generateTrayKey,
+  makeStamp,
   newMatchSalt,
-  type CreatedVault
+  type CreatedVault,
+  type TrayKey,
+  type VaultData
 } from '@nightstand/core'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
@@ -21,6 +25,9 @@ import {RecoveryCodeBox} from '../components/RecoveryCodeBox'
 import {fieldClass, mainButtonClass, outlineButtonClass} from '../components/styles'
 import type {Session} from '../session'
 
+/** The new vault, and its contents as sealed: nothing yet but the tray key. */
+type Created = CreatedVault & {data: VaultData; trayKey: TrayKey}
+
 type Step = 'intro' | 'passphrase' | 'code' | 'howto'
 
 /**
@@ -30,7 +37,7 @@ type Step = 'intro' | 'passphrase' | 'code' | 'howto'
  */
 export function Onboarding({onDone}: {onDone: (session: Session) => void}) {
   const [step, setStep] = useState<Step>('intro')
-  const [created, setCreated] = useState<CreatedVault | null>(null)
+  const [created, setCreated] = useState<Created | null>(null)
 
   return (
     <div className="flex min-h-[540px] flex-col px-5 pt-5 pb-4">
@@ -125,7 +132,7 @@ function Intro({onNext}: {onNext: () => void}) {
   )
 }
 
-function PassphraseStep({onBack, onCreated}: {onBack: () => void; onCreated: (vault: CreatedVault) => void}) {
+function PassphraseStep({onBack, onCreated}: {onBack: () => void; onCreated: (vault: Created) => void}) {
   const [passphrase, setPassphrase] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -140,7 +147,9 @@ function PassphraseStep({onBack, onCreated}: {onBack: () => void; onCreated: (va
     setError(null)
     setBusy(true)
     try {
-      onCreated(await createVault(passphrase, emptyVaultData()))
+      const trayKey = await generateTrayKey()
+      const data: VaultData = {...emptyVaultData(), trayKey}
+      onCreated({...(await createVault(passphrase, data)), data, trayKey})
     } finally {
       setBusy(false)
     }
@@ -214,7 +223,7 @@ function RecoveryCodeStep({code, onBack, onNext}: {code: string; onBack: () => v
   )
 }
 
-function HowToStep({created, onBack, onDone}: {created: CreatedVault; onBack: () => void; onDone: (session: Session) => void}) {
+function HowToStep({created, onBack, onDone}: {created: Created; onBack: () => void; onDone: (session: Session) => void}) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
 
@@ -223,10 +232,10 @@ function HowToStep({created, onBack, onDone}: {created: CreatedVault; onBack: ()
     setFailed(false)
     try {
       const salt = newMatchSalt()
-      const data = emptyVaultData()
-      const index = await buildMatchTable(data.entries, salt)
+      const {data} = created
+      const index = await buildMatchTable(data.rules, salt)
       // The one and only write of onboarding.
-      await saveInitialSetup(created.stored, index, defaultDecoyConfig())
+      await saveInitialSetup(created.stored, index, defaultDecoyConfig(), makeStamp(created.trayKey))
       onDone({stored: created.stored, dek: created.dek, data, salt, index})
     } catch (error) {
       console.error(error)
