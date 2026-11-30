@@ -95,6 +95,7 @@ export function RuleForm({
               }}
               placeholder="video.example.net"
             />
+            <HelpLink topic="sites" label="faqSitesLink" />
           </Field>
           <Field label={t('fieldMatchMode')}>
             <ChoiceCards

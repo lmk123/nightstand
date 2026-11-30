@@ -4,11 +4,12 @@ import {afterAll, describe, expect, it} from 'vitest'
 import {historyUrls, launchChrome, openPopup, type ChromeSession} from './support/chrome'
 import {hasChrome} from './support/env'
 import {
-  addEntry,
+  addBookmark,
   clearAndType,
   clickText,
   listItems,
   onboard,
+  showTab,
   openSettings,
   recoveryCodeOnScreen,
   scrollsSideways,
@@ -37,8 +38,8 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const s = await start()
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
-    await addEntry(p, 'https://example.org/p?q=1', 'exact')
+    await addBookmark(p, 'example.com')
+    await addBookmark(p, 'https://example.org/p?q=1', 'exact')
     await openSettings(p, '备份与恢复')
     await clickText(p, '导出备份')
     await sleep(1000)
@@ -89,8 +90,8 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const s = await start()
     const p = await openPopup(s)
     await onboard(p, 'other')
-    await addEntry(p, 'example.net')
-    await addEntry(p, 'www.example.com/dup')
+    await addBookmark(p, 'example.net')
+    await addBookmark(p, 'www.example.com/dup')
     await openSettings(p, '备份与恢复')
     // A long file name is truncated instead of widening the view (issue #15).
     const longName = join(tempDir('backup'), `nightstand-${'a-very-long-file-name-'.repeat(4)}20261108.nightstand`)
@@ -109,16 +110,17 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     await waitText(p, '口令或恢复码不正确')
     await clearAndType(p, '#secret', 'notes')
     await clickText(p, '导入')
-    await waitText(p, '导入完成：新增 1 条，更新 0 条。')
+    // example.com is protected here already (by www.example.com/dup), so only the exact example.org rule is new.
+    await waitText(p, '导入完成：书签新增 2 个、更新 0 个，网站新增 1 个，历史新增 0 条。')
     await p.close()
 
     const q = await openPopup(s)
     expect(await submitUnlock(q, 'other')).toBe(true)
-    expect(await listItems(q)).toHaveLength(3)
+    expect(await listItems(q)).toHaveLength(4)
     await q.close()
   })
 
-  it('tells how much history and how many bookmarks a save deletes, then deletes them', async () => {
+  it('tells how much history and how many bookmarks a save moves out of the browser, then moves them into the vault', async () => {
     const s = sessions[1]!
     await s.sw.evaluate(async () => {
       await chrome.bookmarks.create({parentId: '1', title: 'A', url: 'https://www.example.org/a'})
@@ -144,6 +146,10 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const history = await historyUrls(s)
     expect(history).toContain('https://evil-example.org/x')
     expect(history.filter((u) => /\/\/(www\.|blog\.)?example\.org\//.test(u))).toEqual([])
+    // Kept in the vault instead: the bookmarks, and the pages (untitled ones show a neutral name).
+    expect(await listItems(p)).toEqual(expect.arrayContaining(['AA', 'BB']))
+    await showTab(p, '历史')
+    expect(await listItems(p)).toEqual(['未未命名', '未未命名'].map(() => expect.stringContaining('未命名')))
     await p.close()
   })
 
@@ -166,7 +172,7 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const titles = await Promise.all(rows.map((r) => r.evaluate((el) => el.textContent)))
     await rows[titles.findIndex((t) => t?.startsWith('Reading'))]?.click()
     await clickText(p, '导入所选（2）')
-    await waitText(p, '已导入 2 条')
+    await waitText(p, '已导入 2 个书签')
     const left = await s.sw.evaluate(async () =>
       (await chrome.bookmarks.search({})).flatMap((b) => (b.url ? [b.url] : []))
     )
@@ -175,7 +181,7 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     await p.close()
   })
 
-  it('says when a bookmark duplicates a paused entry instead of silently skipping it', async () => {
+  it('says when a bookmark is on a paused site, and keeps the original', async () => {
     const s = sessions[1]!
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'other')).toBe(true)
@@ -191,8 +197,8 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const titles = await Promise.all(labels.map((r) => r.evaluate((el) => el.textContent)))
     await labels[titles.findIndex((t) => t?.startsWith('Alpha again'))]?.click()
     await clickText(p, '导入所选（1）')
-    await waitText(p, '已导入 0 条')
-    await waitText(p, '另有 1 个网站已在列表里但处于暂停状态')
+    await waitText(p, '已导入 1 个书签')
+    await waitText(p, '其中 1 个所在的网站处于暂停保护状态')
     // "Remove originals" is on by default, but this bookmark's site is paused: it stays.
     const kept = await s.sw.evaluate(() => chrome.bookmarks.search({url: 'https://alpha.example/again'}).then((r) => r.length))
     expect(kept).toBe(1)

@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, describe, expect, it} from 'vitest'
 import {historyUrls, launchChrome, openPopup, storageSnapshot, visit, waitStorage, type ChromeSession} from './support/chrome'
 import {hasChrome} from './support/env'
-import {addEntry, clearAndType, clickText, hasText, onboard, sleep, submitUnlock, waitText} from './support/popup'
+import {addBookmark, clearAndType, clickText, hasText, listItems, onboard, showTab, sleep, submitUnlock, waitText} from './support/popup'
 import {startTestServer} from './support/server'
 import {cleanupTemp} from './support/temp'
 
@@ -19,7 +19,7 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     cleanupTemp()
   })
 
-  it('purges existing history when entries are added', async () => {
+  it('moves existing history into the vault when sites are protected', async () => {
     for (const url of [
       'http://example.com/a',
       'http://www.example.com/b',
@@ -31,13 +31,19 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     }
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
+    await addBookmark(p, 'example.com')
     expect(await historyUrls(s)).toEqual([
       'http://evil-example.com/',
       'http://example.org/x?q=1',
       'http://example.org/y'
     ])
-    await addEntry(p, 'http://example.org/x?q=1', 'exact')
+    // Kept in the vault's own history instead, newest first.
+    await showTab(p, '历史')
+    await waitText(p, 'www.example.com/b')
+    const [newest, older, ...rest] = await listItems(p)
+    expect([newest, older, rest]).toEqual([expect.stringContaining('www.example.com/b'), expect.stringContaining('example.com/a'), []])
+    await showTab(p, '书签')
+    await addBookmark(p, 'http://example.org/x?q=1', 'exact')
     expect(await historyUrls(s)).toEqual(['http://evil-example.com/', 'http://example.org/y'])
     await p.close()
   })
@@ -61,10 +67,10 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     ])
   })
 
-  it('a paused entry is not cleaned; resuming it cleans what it left', async () => {
+  it('a paused site is not cleaned; resuming it moves what it left into the vault', async () => {
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'notes')).toBe(true)
-    // Newest first: the exact example.org entry, then example.com.
+    // Newest first: the exact example.org bookmark, then example.com.
     const pause = await p.$$('button[aria-label^="暂停"]')
     expect(pause).toHaveLength(2)
     const index = ((await storageSnapshot(s)).index as {site: string[]}).site
@@ -76,9 +82,10 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     const bookmarks = () => s.sw.evaluate(async () => (await chrome.bookmarks.search({url: 'http://example.com/kept'})).length)
     await s.sw.evaluate(() => chrome.bookmarks.create({url: 'http://example.com/kept', title: 'kept'}))
 
-    // Editing a paused entry keeps it paused and deletes nothing, so no notice and no check.
+    // Editing a bookmark on a paused site deletes nothing, so no notice and no check.
     const edit = await p.$$('button[aria-label="编辑"]')
     await edit[1]!.click()
+    await waitText(p, '这个网站已暂停保护')
     await clearAndType(p, '#title', 'Renamed while paused')
     await clickText(p, '保存')
     await waitText(p, '添加当前页')
@@ -88,68 +95,85 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     expect(await historyUrls(s)).toContain('http://example.com/paused')
     expect(await bookmarks()).toBe(1)
 
-    // Resuming wipes the history and bookmarks left meanwhile, then asks for the check.
+    // Resuming moves the history and bookmarks left meanwhile into the vault, then asks for the check.
     await p.click('button[aria-label^="恢复"]')
     await waitStorage(s, (snap) => (snap.index as {site: string[]}).site.length === index.length)
     await waitText(p, '请马上检查一下地址栏')
     expect(await historyUrls(s)).not.toContain('http://example.com/paused')
     expect(await bookmarks()).toBe(0)
+    await waitText(p, 'kept')
     expect(await hasText(p, '已暂停')).toBe(false)
     await visit(s, 'http://example.com/resumed')
     expect(await historyUrls(s)).not.toContain('http://example.com/resumed')
     await p.close()
   })
 
-  it('says when other entries still protect a paused site, and stops once they are paused too', async () => {
+  it('pausing one bookmark pauses its whole site, and every bookmark on it', async () => {
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'notes')).toBe(true)
-    await addEntry(p, 'http://example.com/page', 'exact')
-    await addEntry(p, 'sub.example.com')
+    // Another page of a protected site: no scope to pick, no notice.
+    await addBookmark(p, 'http://example.com/page', null)
     type Index = {site: string[]; exact: string[]}
-    // Newest first: sub.example.com, the exact example.com/page, example.org (exact), example.com.
-    let pause = await p.$$('button[aria-label^="暂停"]')
-    expect(pause).toHaveLength(4)
-    const overlap = '仍在保护这个网站'
-    const noticeText = () =>
-      p.evaluate(
-        (overlap) => [...document.querySelectorAll('[role=status]')].map((el) => el.textContent ?? '').find((t) => t.includes(overlap)) ?? null,
-        overlap
-      )
-    // The whole site: both newer entries still cover part of it. The check
-    // from the last save is still pending: it stays, and the overlap notice
-    // shows once it is dismissed.
-    await pause[3]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).site.length === 1)
-    await waitText(p, '已暂停')
-    expect(await hasText(p, '请马上检查一下地址栏')).toBe(true)
-    expect(await hasText(p, overlap)).toBe(false)
-    await clickText(p, '知道了')
-    await waitText(p, overlap)
-    const both = await noticeText()
-    // The page overlaps nothing active now, but sub.example.com still covers
-    // part of example.com: that notice stays, now naming only sub.example.com.
-    pause = await p.$$('button[aria-label^="暂停"]')
-    await pause[1]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).exact.length === 1)
-    await p.waitForFunction(
-      (overlap, before) => {
-        const text = [...document.querySelectorAll('[role=status]')].map((el) => el.textContent ?? '').find((t) => t.includes(overlap))
-        return text !== undefined && text !== before
-      },
-      {},
-      overlap,
-      both
-    )
-    // Pausing sub.example.com too: nothing active overlaps example.com any more.
-    pause = await p.$$('button[aria-label^="暂停"]')
-    await pause[0]!.click()
+    const pausedRows = () => p.$$eval('ul li', (items) => items.filter((li) => li.textContent?.includes('已暂停')).length)
+    // Newest first: example.com/page, kept, example.org (exact), example.com.
+    expect(await listItems(p)).toHaveLength(4)
+    const [pause] = await p.$$('button[aria-label^="暂停"]')
+    await pause!.click()
     await waitStorage(s, (snap) => (snap.index as Index).site.length === 0)
-    await p.waitForFunction((overlap) => !document.body.textContent?.includes(overlap), {}, overlap)
-    // Back as the later tests expect: example.com protected, the extra entries left paused.
+    await p.waitForFunction(() => [...document.querySelectorAll('ul li')].filter((li) => li.textContent?.includes('已暂停')).length === 3)
+    expect((await storageSnapshot(s)).index).toMatchObject({exact: [expect.any(String)]})
+    // Resuming from another row of the same site resumes it for all of them.
     const resume = await p.$$('button[aria-label^="恢复"]')
     expect(resume).toHaveLength(3)
-    await resume[2]!.click()
+    await resume[1]!.click()
     await waitStorage(s, (snap) => (snap.index as Index).site.length === 1)
+    await p.waitForFunction(() => !document.body.textContent?.includes('已暂停'))
+    expect(await pausedRows()).toBe(0)
+    await p.close()
+  })
+
+  it("keeps visits made while locked in the vault's history, never in the browser's", async () => {
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/novel/1?title=Chapter%201')
+    await sleep(2500)
+    await tab.goto('http://example.com/novel/2?title=Chapter%202')
+    await sleep(2500)
+    // A page a script leaves at once is a redirect hop, not a visit.
+    await tab.goto('http://example.com/js-redirect?to=/novel/3%3Ftitle%3DChapter%25203')
+    await sleep(2500)
+    // A title set only once the page has settled is added afterwards.
+    await tab.goto('http://example.com/late-title?title=Late%20chapter')
+    await sleep(5000)
+    // An unprotected page is not recorded.
+    await tab.goto('http://example.net/free?title=Free')
+    await sleep(2500)
+    await tab.close()
+
+    const before = await storageSnapshot(s)
+    const tray = before.tray as unknown[]
+    expect(tray.length).toBeGreaterThanOrEqual(4)
+    expect(JSON.stringify(tray)).not.toMatch(/example|novel|Chapter/)
+    expect((await historyUrls(s)).filter((url) => /^http:\/\/([a-z0-9-]+\.)?example\.com\//.test(url))).toEqual([])
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Late chapter')
+    const titles = (await listItems(p)).join('\n')
+    for (const title of ['Chapter 1', 'Chapter 2', 'Chapter 3']) expect(titles).toContain(title)
+    expect(titles).not.toContain('js-redirect')
+    expect(titles).not.toContain('Free')
+    // Merged: the tray is emptied by the background.
+    await waitStorage(s, (snap) => Array.isArray(snap.tray) && snap.tray.length === 0)
+
+    // Deleting one item, then clearing the rest.
+    const [del] = await p.$$('button[aria-label="从历史中删除"]')
+    const count = (await listItems(p)).length
+    await del!.click()
+    await p.waitForFunction((count) => document.querySelectorAll('ul li').length === count - 1, {}, count)
+    await clickText(p, '清空历史')
+    await clickText(p, '确认清空')
+    await waitText(p, '还没有历史记录')
     await p.close()
   })
 

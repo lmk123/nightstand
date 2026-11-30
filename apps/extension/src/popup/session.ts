@@ -7,6 +7,7 @@ import {
   newMatchSalt,
   openTrayItem,
   openVault,
+  pruneHistory,
   sameMatchTable,
   sealVault,
   setBookmarkIcons,
@@ -97,9 +98,18 @@ export async function catchUpOnUnlock(session: Session): Promise<Session> {
   const tray = await loadTray()
   const records = await Promise.all(tray.map((item) => openTrayItem(trayKey, item)))
   const visits = records.flatMap((r): Visit[] => (r ? [{url: r.url, title: r.title, at: r.at}] : []))
-  const before = data.history
-  data = addVisits(data, visits, Date.now())
-  changed ||= data.history.length !== before.length || data.history.some((h, i) => h !== before[i])
+  const now = Date.now()
+  if (visits.length > 0) {
+    data = addVisits(data, visits, now)
+    changed = true
+  } else {
+    // Nothing new, but items may have aged out since the last unlock.
+    const pruned = pruneHistory(data.history, now)
+    if (pruned.length !== data.history.length) {
+      data = {...data, history: pruned}
+      changed = true
+    }
+  }
 
   const icons = await findMissingIcons(data.bookmarks)
   if (icons.size > 0) {

@@ -3,7 +3,7 @@ import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest'
 import {launchChrome, openPopup, storageSnapshot, type ChromeSession} from './support/chrome'
 import {hasChrome} from './support/env'
 import {
-  addEntry,
+  addBookmark,
   clearAndType,
   clickText,
   hasText,
@@ -21,7 +21,7 @@ import {cleanupTemp} from './support/temp'
 /** Keys that only appear once onboarding completed (the background's own `state` may exist earlier). */
 async function vaultKeys(s: ChromeSession): Promise<string[]> {
   const keys = Object.keys(await storageSnapshot(s))
-  return keys.filter((k) => ['shelf', 'index', 'links'].includes(k)).sort()
+  return keys.filter((k) => ['shelf', 'index', 'links', 'stamp', 'tray'].includes(k)).sort()
 }
 
 describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
@@ -69,29 +69,31 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     const p2 = await openPopup(s)
     recoveryCode = await onboard(p2, 'notes')
     expect(recoveryCode).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/)
-    expect(await vaultKeys(s)).toEqual(['index', 'links', 'shelf'])
+    expect(await vaultKeys(s)).toEqual(['index', 'links', 'shelf', 'stamp'])
     await p2.close()
   })
 
-  it('adds, de-duplicates, searches, edits and deletes entries; storage holds no plaintext', async () => {
+  it('adds, de-duplicates, searches, edits and deletes bookmarks; storage holds no plaintext', async () => {
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'notes')).toBe(true)
-    await addEntry(p, 'www.Example.com/foo')
-    // Same site under another spelling is a duplicate…
+    await addBookmark(p, 'www.Example.com/foo')
+    // The same address under another spelling is a duplicate…
     await clickText(p, '手动添加')
-    await p.type('#url', 'http://WWW.example.com/bar')
+    await p.type('#url', 'http://WWW.example.com/foo/')
     await clickText(p, '保存')
     await waitText(p, '已经收藏过')
     await clickText(p, '取消')
-    // …but the same host as an exact entry is not.
-    await addEntry(p, 'example.org/page?q=1', 'exact')
+    // …another page of the same site is not, and asks nothing: its site is protected already.
+    await addBookmark(p, 'example.com/bar', null)
+    await addBookmark(p, 'example.org/page?q=1', 'exact')
+    // Out of the way of the list: it takes most of the popup's height.
+    await clickText(p, '知道了')
     // Saved without a title: the list shows a neutral name, never the domain.
-    expect(await listItems(p)).toEqual(['未未命名', '未未命名'])
+    expect(await listItems(p)).toEqual(['未未命名', '未未命名', '未未命名'])
     expect(await hasText(p, 'example')).toBe(false)
 
     const stored = await storageSnapshot(s)
-    expect(JSON.stringify(stored.shelf)).not.toContain('example')
-    expect(JSON.stringify(stored.index)).not.toContain('example')
+    for (const key of ['shelf', 'index', 'stamp']) expect(JSON.stringify(stored[key])).not.toContain('example')
     const index = stored.index as {site: string[]; exact: string[]}
     expect([index.site.length, index.exact.length]).toEqual([1, 1])
 
@@ -100,12 +102,15 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     expect(await listItems(p)).toHaveLength(1)
     await clearAndType(p, 'input[placeholder="搜索…"]', '')
 
+    // Deleting a bookmark (newest first: the example.org page) keeps its site protected.
     const [firstEdit] = await p.$$('button[aria-label="编辑"]')
     await firstEdit?.click()
     await clickText(p, '删除')
     await clickText(p, '确认删除')
     await sleep(300)
-    expect(await listItems(p)).toHaveLength(1)
+    expect(await listItems(p)).toHaveLength(2)
+    const after = (await storageSnapshot(s)).index as {site: string[]; exact: string[]}
+    expect([after.site.length, after.exact.length]).toEqual([1, 1])
     await p.close()
   })
 
@@ -163,7 +168,7 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     await clickText(p, '手动添加')
     await p.type('#url', 'www.example.net/a')
     await clickText(p, '保存')
-    await waitText(p, '会立即删除这个网站（含所有子域名）的')
+    await waitText(p, '开始保护这个网站（含所有子域名）')
     // Backing out keeps the draft and saves nothing.
     await clickText(p, '返回修改')
     expect(await p.$eval('#url', (el) => (el as HTMLInputElement).value)).toBe('www.example.net/a')
@@ -176,7 +181,7 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     expect(await listItems(p)).toHaveLength(before + 1)
 
     // Opted out: the next save goes straight through.
-    await addEntry(p, 'example.info/x', 'exact', {notice: false})
+    await addBookmark(p, 'example.info/x', 'exact', {notice: false})
     expect(await listItems(p)).toHaveLength(before + 2)
 
     // Turning the switch back on restores the notice (exact wording this time).
@@ -189,7 +194,7 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     const radios = await p.$$('[data-slot=radio-group-item]')
     await radios[1]?.click()
     await clickText(p, '保存')
-    await waitText(p, '会立即删除这个网址的')
+    await waitText(p, '开始保护这个网址')
     await clickText(p, '返回修改')
     await clickText(p, '取消')
 
@@ -285,7 +290,7 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
       last.scrollIntoView({block: 'end'})
       const a = body.getBoundingClientRect()
       const b = last.getBoundingClientRect()
-      return links.length === 5 && b.top >= a.top && b.bottom <= a.bottom + 0.5
+      return links.length === 6 && b.top >= a.top && b.bottom <= a.bottom + 0.5
     })
     expect(lastVisible).toBe(true)
     await p.close()

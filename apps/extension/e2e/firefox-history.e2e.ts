@@ -28,8 +28,8 @@ describe.skipIf(!hasFirefox || !hasSqlite())('history cleanup (Firefox backgroun
 
   it('removes protected sites from the real history database', async () => {
     const table = await buildMatchTable([
-      {url: 'https://example.com/', matchMode: 'site'},
-      {url: 'https://example.org/p?q=1', matchMode: 'exact'}
+      {mode: 'site', host: 'example.com', createdAt: 0},
+      {mode: 'exact', url: 'https://example.org/p?q=1', createdAt: 0}
     ])
     const extension = patchedCopy(DIST_FIREFOX, {
       manifest: (m) => {
