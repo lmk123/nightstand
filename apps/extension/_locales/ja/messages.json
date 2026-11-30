@@ -221,6 +221,15 @@
   "vaultEmpty": {
     "message": "まだ何も保存されていません。現在のタブを追加するか、URL を手動で入力してください。"
   },
+  "vaultOnlyRules": {
+    "message": "ルールの項目（$COUNT$ 件）だけがあり、通常は表示されません。「表示」で「ルールの項目を表示」をオンにすると表示されます。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
   "noMatches": {
     "message": "一致する項目はありません"
   },

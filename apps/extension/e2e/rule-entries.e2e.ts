@@ -91,14 +91,19 @@ describe.skipIf(!hasChrome)('entries, rules and the list (Chrome)', () => {
     await setSwitch(p, '显示规则条目', true)
     await waitText(p, 'Videos规则')
 
-    // Grouped by site: each group is headed by its domain, blurred until pointed at.
+    // Grouped by site: each group is headed by its domain, blurred (with its
+    // icon or initial) until pointed at.
     await setSwitch(p, '按网站分组', true)
     await waitText(p, 'video.example.net')
     const blurred = await p.evaluate(() => {
       const label = [...document.querySelectorAll('span')].find((el) => el.textContent === 'video.example.net')
-      return label ? getComputedStyle(label).filter : null
+      const wrapper = label?.parentElement
+      if (!wrapper) return null
+      // The avatar sits inside the same blurred wrapper as the domain.
+      return {filter: getComputedStyle(wrapper).filter, avatarInside: wrapper.children.length > 1}
     })
-    expect(blurred).toContain('blur')
+    expect(blurred?.filter).toContain('blur')
+    expect(blurred?.avatarInside).toBe(true)
     await p.close()
 
     // The view choice is kept (encrypted, in the vault).

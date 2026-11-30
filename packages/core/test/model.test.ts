@@ -235,13 +235,19 @@ describe('protectsNew', () => {
 })
 
 describe('sameSiteIcon and visibleEntries', () => {
-  it('reuses an icon from an entry on the same host only', () => {
+  it('reuses an icon from an entry on the same host, else the nearest parent domain', () => {
+    const OTHER = 'data:image/png;base64,QUJD'
     const entries = [
       createEntry({url: 'example.com/a'}, NOW, 'a'),
       {...createEntry({url: 'https://www.example.com/b'}, NOW, 'b'), icon: ICON},
-      {...createEntry({url: 'mail.example.org'}, NOW, 'c'), icon: ICON}
+      {...createEntry({url: 'mail.example.org'}, NOW, 'c'), icon: ICON},
+      {...createEntry({url: 'm.example.com'}, NOW, 'd'), icon: OTHER}
     ]
     expect(sameSiteIcon(entries, 'https://example.com/new')).toBe(ICON)
+    expect(sameSiteIcon(entries, 'https://m.example.com/x')).toBe(OTHER)
+    expect(sameSiteIcon(entries, 'https://read.m.example.com/x')).toBe(OTHER)
+    expect(sameSiteIcon(entries, 'https://read.example.com/x')).toBe(ICON)
+    // Not a child domain's icon.
     expect(sameSiteIcon(entries, 'https://example.org/')).toBeUndefined()
     expect(sameSiteIcon(entries, 'chrome://x')).toBeUndefined()
   })
@@ -422,17 +428,61 @@ describe('migrateVaultData', () => {
     // The same payload opened twice gives the same ids.
     expect(migrateVaultData({version: 4, entries: [old]}).entries.map((e) => e.id)).toEqual(expected.map((e) => e.id))
   })
-  it('extra-host rules keep the pause state, skip the own host and hosts already turned into rules', () => {
+  it('extra-host rules start active, skip the own host and merge hosts shared by several entries', () => {
     const a = {...createEntry({url: 'example.com'}, NOW, 'a'), extraHosts: ['example.com', 'cdn.test'], paused: true}
     const b = {...createEntry({url: 'example.org/p', matchMode: 'exact'}, NOW, 'b'), extraHosts: ['cdn.test', 'example.org']}
     const out = migrateVaultData({version: 4, entries: [a, b]}).entries
     expect(out.map((e) => [e.id, e.paused === true, e.rule === true])).toEqual([
       ['a', true, false],
-      ['a~cdn.test', true, true],
+      // Active although `a` is paused: it is its own site group, so resuming
+      // `a` wouldn't resume it, and `b` still protected the host in v4.
+      ['a~cdn.test', false, true],
       ['b', false, false],
       // An exact entry doesn't cover its own site, so its host becomes a rule.
       ['b~example.org', false, true]
     ])
+    // Paused alone, its extra host still comes out active.
+    const alone = migrateVaultData({version: 4, entries: [a]}).entries
+    expect(alone.find((e) => e.rule)?.paused).toBeUndefined()
+  })
+  it('merges entries that only became duplicates in v5 without narrowing protection', () => {
+    const exact = {
+      ...createEntry({url: 'https://example.com/', title: '', matchMode: 'exact'}, NOW, 'e'),
+      lastOpenedAt: NOW + 5,
+      openCount: 2,
+      icon: ICON,
+      paused: true as const
+    }
+    const site = {...createEntry({url: 'example.com', title: 'Site'}, NOW - 1, 's'), openCount: 3}
+    const other = createEntry({url: 'example.com/other', matchMode: 'exact'}, NOW, 'o')
+    const out = migrateVaultData({version: 4, entries: [exact, site, other].map((e) => ({...e, extraHosts: []}))}).entries
+    expect(out).toEqual([
+      {
+        id: 'e',
+        url: 'https://example.com/',
+        title: 'Site',
+        matchMode: 'site',
+        createdAt: NOW - 1,
+        lastOpenedAt: NOW + 5,
+        openCount: 5,
+        icon: ICON
+      },
+      other
+    ])
+    // Paused only when every copy was.
+    const bothPaused = migrateVaultData({
+      version: 4,
+      entries: [exact, {...site, paused: true}].map((e) => ({...e, extraHosts: []}))
+    }).entries
+    expect(bothPaused.map((e) => e.paused)).toEqual([true])
+    // v1 payloads could hold the same pair too.
+    const v1 = [exact, site].map((e) => {
+      const copy: Partial<VaultEntry> & {tags: string[]} = {...e, tags: []}
+      delete copy.icon
+      delete copy.paused
+      return copy
+    })
+    expect(migrateVaultData({version: 1, entries: v1}).entries.map((e) => [e.id, e.matchMode])).toEqual([['e', 'site']])
   })
   it('upgrades v3 entries without icons; v4 keeps valid icons and drops the rest', () => {
     const current = {...createEntry({url: 'example.com'}, NOW, 'x'), lastOpenedAt: NOW + 1}

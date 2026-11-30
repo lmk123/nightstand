@@ -416,14 +416,19 @@ export function visibleEntries(entries: readonly VaultEntry[], showRules: boolea
 }
 
 /**
- * An icon another entry on the same host already has. A new entry on a site
- * the vault protects can't capture one: the history that held the cached
- * icon was deleted with the first entry's save.
+ * An icon another entry on the same host already has, or else one on the
+ * nearest parent domain (`m.ex.com` falls back to `ex.com`). A new entry on
+ * a site the vault protects can't capture one: the history that held the
+ * cached icon was deleted with the first entry's save.
  */
 export function sameSiteIcon(entries: readonly VaultEntry[], url: string): string | undefined {
   const host = hostOf(url)
   if (!host) return undefined
-  return entries.find((e) => e.icon !== undefined && hostOf(e.url) === host)?.icon
+  for (const candidate of hostCandidates(host)) {
+    const icon = entries.find((e) => e.icon !== undefined && hostOf(e.url) === candidate)?.icon
+    if (icon !== undefined) return icon
+  }
+  return undefined
 }
 
 /** Gives entries (by id) an icon; ids not in the vault and invalid icons are ignored. */
@@ -542,24 +547,23 @@ function pickEntry(e: EntryCommon, icon?: unknown, paused?: unknown, rule?: unkn
 }
 
 /**
- * v4 → v5: an entry's extra hosts become rule entries right after it, each
- * with its title, creation time and pause state. Ids are derived from the
- * entry's, so opening the same old payload twice gives the same vault.
- * A host that the entry itself or an earlier rule already protects is
- * skipped.
+ * v4 → v5: an entry's extra hosts become rule entries right after it, with
+ * its title and creation time. Ids are derived from the entry's, so opening
+ * the same old payload twice gives the same vault. A host the entry itself
+ * already protects is skipped.
+ *
+ * Rules start active even when their entry was paused: a rule's host is its
+ * own site group, so resuming the entry's site wouldn't resume it, and a
+ * hidden paused rule would stay unprotected unnoticed. Like a dropped
+ * `paused`, this only widens protection.
  */
-function withExtraHostRules(
-  e: EntryCommon & {extraHosts: readonly string[]},
-  main: VaultEntry,
-  seenRuleHosts: Set<string>
-): VaultEntry[] {
+function withExtraHostRules(e: EntryCommon & {extraHosts: readonly string[]}, main: VaultEntry): VaultEntry[] {
   const out = [main]
   const own = main.matchMode === 'site' ? hostOf(main.url) : null
   for (const raw of e.extraHosts) {
     const host = normalizeHost(raw)
-    if (!host || host === own || seenRuleHosts.has(host)) continue
-    seenRuleHosts.add(host)
-    const rule: VaultEntry = {
+    if (!host || host === own) continue
+    out.push({
       id: `${e.id}~${host}`,
       url: `https://${host}/`,
       title: e.title,
@@ -567,9 +571,43 @@ function withExtraHostRules(
       createdAt: e.createdAt,
       openCount: 0,
       rule: true
+    })
+  }
+  return out
+}
+
+/**
+ * Before v5 a whole-site and a one-address entry at the same URL had
+ * different keys, and several entries could share an extra host; under
+ * `entryKey` they are duplicates now, which the form would refuse to save.
+ * Each set merges into its first entry without narrowing protection: the
+ * whole site if either was, paused only if both were.
+ */
+function mergeDuplicates(entries: readonly VaultEntry[]): VaultEntry[] {
+  const out: VaultEntry[] = []
+  const at = new Map<string, number>()
+  for (const entry of entries) {
+    const key = entryKey(entry)
+    const index = key === null ? undefined : at.get(key)
+    if (index === undefined) {
+      if (key !== null) at.set(key, out.length)
+      out.push(entry)
+      continue
     }
-    if (main.paused) rule.paused = true
-    out.push(rule)
+    const kept = out[index]!
+    const next: VaultEntry = {
+      ...kept,
+      title: isUntitled(kept) && !isUntitled(entry) ? entry.title : kept.title,
+      matchMode: kept.matchMode === 'site' || entry.matchMode === 'site' ? 'site' : 'exact',
+      createdAt: Math.min(kept.createdAt, entry.createdAt),
+      openCount: kept.openCount + entry.openCount
+    }
+    const lastOpenedAt = Math.max(kept.lastOpenedAt ?? 0, entry.lastOpenedAt ?? 0)
+    if (lastOpenedAt > 0) next.lastOpenedAt = lastOpenedAt
+    const icon = kept.icon ?? entry.icon
+    if (icon !== undefined) next.icon = icon
+    if (!(kept.paused && entry.paused)) delete next.paused
+    out[index] = next
   }
   return out
 }
@@ -581,7 +619,6 @@ function withExtraHostRules(
  */
 export function migrateVaultData(raw: unknown): VaultData {
   if (!isRecord(raw)) throw new CoreError('invalid-data', 'payload is not an object')
-  const ruleHosts = new Set<string>()
   let entries: VaultEntry[]
   switch (raw.version) {
     case 1:
@@ -589,30 +626,28 @@ export function migrateVaultData(raw: unknown): VaultData {
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV1)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
-      entries = raw.entries.map((e) => pickEntry(e))
+      entries = mergeDuplicates(raw.entries.map((e) => pickEntry(e)))
       break
     case 2:
       // v2 → v3: `note` and `tags` are dropped; v4 → v5: extra hosts become rules.
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV2)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
-      entries = raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e), ruleHosts))
+      entries = mergeDuplicates(raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e))))
       break
     case 3:
       // v3 → v4: entries gain an optional `icon` (none yet); v4 → v5: extra hosts become rules.
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV3)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
-      entries = raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e), ruleHosts))
+      entries = mergeDuplicates(raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e))))
       break
     case 4:
       // v4 → v5: extra hosts become rules.
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV4)) {
         throw new CoreError('invalid-data', 'bad entries')
       }
-      entries = raw.entries.flatMap((e) =>
-        withExtraHostRules(e, pickEntry(e, e.icon, e.paused), ruleHosts)
-      )
+      entries = mergeDuplicates(raw.entries.flatMap((e) => withExtraHostRules(e, pickEntry(e, e.icon, e.paused))))
       break
     case 5:
       if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntry)) {

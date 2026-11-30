@@ -221,6 +221,15 @@
   "vaultEmpty": {
     "message": "還沒有收藏。可以新增目前的分頁，或手動輸入網址。"
   },
+  "vaultOnlyRules": {
+    "message": "只有規則項目（$COUNT$ 筆），預設不顯示。在「顯示方式」裡開啟「顯示規則項目」就能看到。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
   "noMatches": {
     "message": "沒有符合的項目"
   },

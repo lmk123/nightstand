@@ -221,6 +221,15 @@
   "vaultEmpty": {
     "message": "Nothing saved yet. Add the current tab, or enter a URL by hand."
   },
+  "vaultOnlyRules": {
+    "message": "Hidden rule entries: $COUNT$. Nothing else is saved yet. Turn on “Show rule entries” under View to see them.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
   "noMatches": {
     "message": "No matching entries"
   },

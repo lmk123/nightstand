@@ -5,8 +5,8 @@ import {
   coveredByOtherEntries,
   createEntry,
   editEntry,
-  entryCoversUrl,
   findDuplicate,
+  hostOf,
   isCoreError,
   isUntitled,
   joinsPausedGroup,
@@ -31,6 +31,12 @@ import {buttonClass, fieldClass, mainButtonClass, outlineButtonClass} from '../c
 import {HelpLink} from '../help'
 import {entryTitle} from '../title'
 
+/** Do both URLs have the same (normalized) host? */
+function sameHost(a: string, b: string): boolean {
+  const host = hostOf(a)
+  return host !== null && host === hostOf(b)
+}
+
 /** What the form saves: a whole-site or one-address bookmark, or a rule-only entry. */
 type Kind = 'site' | 'exact' | 'rule'
 
@@ -44,9 +50,9 @@ type Kind = 'site' | 'exact' | 'rule'
  * when the vault already protects it all (another bookmark on a protected
  * site) and nothing is there to delete.
  *
- * Adding the current tab on a site an entry already protects offers to move
+ * Adding the current tab on the host of a whole-site entry offers to move
  * that entry to this address instead (reading progress), and editing a
- * whole-site entry offers the current tab's address when it is on that site.
+ * whole-site entry offers the current tab's address when it is on that host.
  */
 export function EntryForm({
   entries,
@@ -86,19 +92,21 @@ export function EntryForm({
   const [dontShowAgain, setDontShowAgain] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
 
-  // Adding the current tab: whole-site bookmarks that already cover it, which
-  // could move here instead. Not one already at this address (that's a
-  // duplicate, reported on save).
+  // Adding the current tab: whole-site bookmarks on its host, which could move
+  // here instead. Only the same host: a whole-site entry moved to a subdomain
+  // would protect just that subdomain. Not one already at this address
+  // (that's a duplicate, reported on save).
   const prefillUrl = !editing ? prefill?.url : undefined
   const target = prefillUrl ? normalizeExactUrl(prefillUrl) : null
   const movable = prefillUrl
     ? entries.filter(
-        (e) => !e.rule && e.matchMode === 'site' && entryCoversUrl(e, prefillUrl) && normalizeExactUrl(e.url) !== target
+        (e) => !e.rule && e.matchMode === 'site' && sameHost(e.url, prefillUrl) && normalizeExactUrl(e.url) !== target
       )
     : []
-  // Editing a whole-site bookmark while its site is open in the current tab.
+  // Editing a whole-site bookmark while its host is open in the current tab
+  // (same host only, as above).
   const offerCurrent =
-    editing && !editing.rule && editing.matchMode === 'site' && currentUrl && entryCoversUrl(editing, currentUrl) &&
+    editing && !editing.rule && editing.matchMode === 'site' && currentUrl && sameHost(editing.url, currentUrl) &&
     normalizeExactUrl(currentUrl) !== normalizeExactUrl(url)
       ? currentUrl
       : undefined

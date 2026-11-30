@@ -221,6 +221,15 @@
   "vaultEmpty": {
     "message": "还没有收藏。可以添加当前标签页，或手动输入网址。"
   },
+  "vaultOnlyRules": {
+    "message": "只有规则条目（$COUNT$ 条），它们默认不显示。在“显示方式”里打开“显示规则条目”即可看到。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
   "noMatches": {
     "message": "没有匹配的条目"
   },

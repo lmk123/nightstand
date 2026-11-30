@@ -274,23 +274,28 @@ export function VaultList({
           </div>
         )}
         <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
-          {shown.length === 0 && <li className="text-muted-foreground px-6 py-8 text-center text-[13px] leading-relaxed">{t('vaultEmpty')}</li>}
+          {shown.length === 0 && (
+            <li className="text-muted-foreground px-6 py-8 text-center text-[13px] leading-relaxed">
+              {/* Only hidden rules left (e.g. a bookmark kept as a rule): not "empty", since they still protect. */}
+              {entries.length > 0 ? t('vaultOnlyRules', String(entries.length)) : t('vaultEmpty')}
+            </li>
+          )}
           {shown.length > 0 && visible.length === 0 && (
             <li className="text-muted-foreground p-6 text-center text-[13px]">{t('noMatches')}</li>
           )}
           {groups
             ? groups.map((group) => (
                 <li key={group.key} className="flex shrink-0 flex-col gap-0.5">
-                  {/* The domain stays blurred until pointed at or focused: the
-                      list is on screen while sharing it, and some domains are
-                      revealing on their own. */}
+                  {/* The domain, and its icon or initial, stay blurred until
+                      pointed at or focused: the list is on screen while
+                      sharing it, and some domains are revealing on their own. */}
                   <div
                     tabIndex={0}
                     className="group/site focus-visible:ring-ring/50 flex h-8 items-center gap-2 rounded-lg px-2 pt-1 outline-none focus-visible:ring-2"
                   >
-                    <SiteAvatar text={group.key} icon={group.entries.find((e) => e.icon)?.icon} />
-                    <span className="text-subtle-foreground min-w-0 flex-1 truncate text-xs font-semibold blur-[4px] transition-[filter] group-hover/site:blur-none group-focus-visible/site:blur-none">
-                      {group.key}
+                    <span className="flex min-w-0 flex-1 items-center gap-2 blur-[4px] transition-[filter] group-hover/site:blur-none group-focus-visible/site:blur-none">
+                      <SiteAvatar text={group.key} icon={group.entries.find((e) => e.icon)?.icon} />
+                      <span className="text-subtle-foreground min-w-0 flex-1 truncate text-xs font-semibold">{group.key}</span>
                     </span>
                   </div>
                   <ul className="flex flex-col gap-0.5 pl-4">{group.entries.map(row)}</ul>
