@@ -9,15 +9,16 @@ import {
 } from '../src/index.ts'
 import fixture from './fixtures/v1.json' with {type: 'json'}
 
-// The v1 payload as the current build reads it: v2 gave every entry
-// `extraHosts`, v3 dropped `note` and `tags`, v4 added an optional `icon`
-// (absent here), and the retired `openMode` setting is dropped.
+// The v1 payload as the current build reads it: v3 dropped `note` and
+// `tags`, v4 added an optional `icon` (absent here), v5 dropped the
+// `extraHosts` v2 had added (none in v1), and the retired `openMode` setting
+// is dropped.
 const expected = {
   ...fixture.expected,
-  version: 4,
+  version: 5,
   settings: {},
   entries: fixture.expected.entries.map((e) => {
-    const out: Record<string, unknown> = {...e, extraHosts: []}
+    const out: Record<string, unknown> = {...e}
     delete out.note
     delete out.tags
     return out

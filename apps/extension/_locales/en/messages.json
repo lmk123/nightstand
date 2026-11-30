@@ -36,32 +36,40 @@
     "message": "Edit"
   },
   "pauseEntry": {
-    "message": "Pause: stop covering this site and deleting its history"
+    "message": "Pause this site: stop covering it and deleting its history"
   },
   "resumeEntry": {
-    "message": "Resume: its history and bookmarks will be deleted again"
+    "message": "Resume this site: its history and bookmarks will be deleted again"
   },
   "entryPaused": {
     "message": "Paused"
   },
-  "pauseOverlap": {
-    "message": "Paused, but $TITLES$ still protect part or all of this site: there it is still covered and its history still deleted. To pause it fully, pause those too.",
-    "placeholders": {
-      "titles": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
+  "entryRule": {
+    "message": "Rule"
   },
-  "listLocale": {
-    "message": "en",
-    "description": "BCP 47 tag of this catalog's language, used to join names into a list. Not shown."
+  "savedOnPausedSite": {
+    "message": "This site is paused, so the new entry is paused too. Resume the site in the list to protect it."
+  },
+  "listViewTitle": {
+    "message": "View"
+  },
+  "listViewBySite": {
+    "message": "Group by site"
+  },
+  "listViewShowRules": {
+    "message": "Show rule entries"
   },
   "delete": {
     "message": "Delete"
   },
   "confirmDelete": {
     "message": "Confirm delete"
+  },
+  "deleteLastWarning": {
+    "message": "Once deleted, this site or URL is no longer protected: later visits stay in your history and may show up in address-bar suggestions."
+  },
+  "keepAsRule": {
+    "message": "Keep it as a rule instead"
   },
   "cancel": {
     "message": "Cancel"
@@ -75,26 +83,8 @@
   "saveNoticeSite": {
     "message": "Once you confirm, this will immediately delete the following for this site (including all subdomains):"
   },
-  "saveNoticeSiteExtra": {
-    "message": "Once you confirm, this will immediately delete the following for this site and its extra domains ($COUNT$), all including subdomains:",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
   "saveNoticeExact": {
     "message": "Once you confirm, this will immediately delete the following for this URL:"
-  },
-  "saveNoticeExactExtra": {
-    "message": "Once you confirm, this will immediately delete the following for this URL and its extra domains ($COUNT$, including subdomains):",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
   },
   "saveNoticeHistory": {
     "message": "Pages in history: $COUNT$",
@@ -136,7 +126,7 @@
     "message": "While a tab of this site is still open, a \"Switch to this tab\" suggestion is normal. Close the tab and try again."
   },
   "saveCheckIfStill": {
-    "message": "If it still shows up: look at that suggestion's URL. If the domain is different, add it to this entry's \"Extra domains\". You can also select it with the arrow keys and press Shift+Delete (Shift+Fn+Delete on a Mac) to remove it."
+    "message": "If it still shows up: look at that suggestion's URL. If the domain is different, add an entry for it as a rule only. You can also select it with the arrow keys and press Shift+Delete (Shift+Fn+Delete on a Mac) to remove it."
   },
   "saveCheckDismiss": {
     "message": "Got it"
@@ -271,17 +261,29 @@
   "matchExact": {
     "message": "This URL only"
   },
-  "fieldExtraHosts": {
-    "message": "Extra domains ($COUNT$)",
+  "matchExactHint": {
+    "message": "Other pages you open on this site are not cleaned up, so it doesn't suit saving your reading progress."
+  },
+  "matchRule": {
+    "message": "Whole site, as a rule only"
+  },
+  "matchRuleHint": {
+    "message": "Only cleans up history; not a bookmark, and hidden from the list by default. For other domains a site sends you to, like a payment page or a video server."
+  },
+  "moveHereHint": {
+    "message": "This site is already saved. You can move an existing entry to this URL (to keep your reading progress, say), or save a new entry below."
+  },
+  "moveHere": {
+    "message": "Move \"$TITLE$\" to this URL",
     "placeholders": {
-      "count": {
+      "title": {
         "content": "$1",
-        "example": "2"
+        "example": "Reading"
       }
     }
   },
-  "fieldExtraHostsHint": {
-    "message": "One domain per line, including all subdomains; you can also paste a URL. Use this for other domains the site sends you to, such as a payment page or the domain that plays its videos — their history is deleted along with it."
+  "useCurrentUrl": {
+    "message": "Use the current page's URL"
   },
   "errInvalidUrl": {
     "message": "Enter a URL that starts with http or https"
@@ -301,15 +303,6 @@
       "title": {
         "content": "$1",
         "example": "Example"
-      }
-    }
-  },
-  "errExtraHost": {
-    "message": "Not a valid domain: $TEXT$",
-    "placeholders": {
-      "text": {
-        "content": "$1",
-        "example": "ftp://x"
       }
     }
   },
@@ -587,8 +580,8 @@
       }
     }
   },
-  "bmImportPausedSkipped": {
-    "message": "Already in the list but paused, so not imported, their bookmarks kept and their history not cleaned: $COUNT$. Resume them in the list to protect them.",
+  "bmImportPausedKept": {
+    "message": "Bookmarks on paused sites, kept and their history not cleaned: $COUNT$. Resume those sites in the list to protect them.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -650,16 +643,16 @@
     "message": "If you want the address bar to never suggest the site at all, choose \"Whole site\"."
   },
   "faqExtraLink": {
-    "message": "What are extra domains, and how do I find them?"
+    "message": "What are rule entries, and which domains need one?"
   },
   "faqExtraQ": {
-    "message": "What are \"Extra domains\", and how do I find the ones to add?"
+    "message": "What is a \"rule only\" entry, and how do I find the domains that need one?"
   },
   "faqExtra1": {
     "message": "Some sites send you to other domains: a dedicated payment page when you pay, or the video server's own address when you play a video (for example video.twimg.com). Those domains aren't part of the site itself, so \"Whole site\" doesn't cover them; their history stays behind and the address bar still suggests them."
   },
   "faqExtra2": {
-    "message": "Add them to the entry's \"Extra domains\", one per line. Extra domains are always treated as \"Whole site\", including all subdomains, whichever option the entry itself uses: their existing browsing history and bookmarks are deleted when you save, and every later visit is deleted automatically, even while locked."
+    "message": "Add an entry for each such domain and choose \"Whole site, as a rule only\". It works like any other entry: the domain's existing history and bookmarks (all subdomains included) are deleted when you save, and every later visit is deleted automatically, even while locked. It just isn't a bookmark, so the list hides it by default (turn it on under \"View\" in the list)."
   },
   "faqExtraFindTitle": {
     "message": "How to find these domains"
@@ -674,7 +667,7 @@
     "message": "words from the site's name or page titles — pages on another domain often still carry the site's name in their title, even though the URL is a different domain."
   },
   "faqExtraFind4": {
-    "message": "Look at the domain shown next to each result; any that differ from the site itself are the extra domains to add. You can also copy that entry's URL and paste it straight in — the domain is extracted when you save."
+    "message": "Look at the domain shown next to each result; any that differ from the site itself are the ones to add. You can also copy that result's URL and paste it straight into a new entry."
   },
   "faqExtraTip": {
     "message": "It's best to look before you add the entry: once it's saved, the site's own history is gone and only words in titles are left to search for. And don't add big everyday sites (such as google.com): all history for them and every subdomain would be deleted."

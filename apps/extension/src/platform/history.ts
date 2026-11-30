@@ -28,9 +28,9 @@ export async function* historySince(startTime: number, text = ''): AsyncGenerato
 
 /**
  * How many pages (distinct URLs) in history the entry covers — what saving it
- * is about to delete. Mirrors the background purge: a search by each host
- * (its own and its extra hosts), plus the addresses it deletes directly (each
- * site root or the exact URL, and the scheme / `www.` variants of everything
+ * is about to delete. Mirrors the background purge: a search by its host,
+ * plus the addresses it deletes directly (the site root or the exact URL,
+ * and the scheme / `www.` variants of everything
  * found), counted when they have visits — redirect hops that no search
  * returns.
  */

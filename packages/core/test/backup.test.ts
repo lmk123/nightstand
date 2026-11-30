@@ -59,7 +59,7 @@ describe('mergeEntries', () => {
 
   it('adds new entries, keeps current ones, de-duplicates by normalized identity', () => {
     const current = [base('a', 'https://example.com/')]
-    const incoming = [base('x', 'https://www.EXAMPLE.com/other'), base('y', 'https://example.org/')]
+    const incoming = [base('x', 'https://www.EXAMPLE.com/'), base('y', 'https://example.org/')]
     const result = mergeEntries(current, incoming)
     expect(result.entries.map((e) => e.id)).toEqual(['a', 'y'])
     expect(result).toMatchObject({added: 1, updated: 0, unchanged: 1})
@@ -119,33 +119,36 @@ describe('mergeEntries', () => {
     expect(replaced.entries[0]?.icon).toBe(newer)
   })
 
-  it('a newer duplicate keeps the current extra hosts too', () => {
-    const current = [base('a', 'https://example.com/', {extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {lastOpenedAt: 500, extraHosts: ['pay.example.org']})]
+  it('bookmarks on the same site are separate entries; the same address is one', () => {
+    const current = [base('a', 'https://example.com/a')]
+    const incoming = [base('b', 'https://example.com/b'), base('c', 'https://www.example.com/a/')]
     const result = mergeEntries(current, incoming)
-    expect(result.entries[0]?.extraHosts).toEqual(['cdn.example.net', 'pay.example.org'])
-    expect(result.updated).toBe(1)
+    expect(result.entries.map((e) => e.id)).toEqual(['a', 'b'])
+    expect(result).toMatchObject({added: 1, unchanged: 1})
   })
 
-  it('an older duplicate still adds its extra hosts, and counts as updated', () => {
-    const current = [base('a', 'https://example.com/', {title: 'Mine', lastOpenedAt: 900, extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {title: 'Old', extraHosts: ['pay.example.org', 'cdn.example.net']})]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries[0]).toMatchObject({id: 'a', title: 'Mine', extraHosts: ['cdn.example.net', 'pay.example.org']})
-    expect(result).toMatchObject({added: 0, updated: 1, unchanged: 0})
-    expect(result.changed.map((e) => e.id)).toEqual(['a'])
+  it('site and exact copies of the same address merge, keeping the whole site', () => {
+    const exact = {matchMode: 'exact'} as const
+    const newerExact = mergeEntries([base('a', 'https://example.com/a')], [base('x', 'https://example.com/a', {...exact, lastOpenedAt: 500})])
+    expect(newerExact.entries).toHaveLength(1)
+    expect(newerExact.entries[0]).toMatchObject({id: 'a', matchMode: 'site', lastOpenedAt: 500})
+    const olderSite = mergeEntries([base('a', 'https://example.com/a', {...exact, lastOpenedAt: 900})], [base('x', 'https://example.com/a')])
+    expect(olderSite.entries[0]).toMatchObject({matchMode: 'site', lastOpenedAt: 900})
+    expect(olderSite).toMatchObject({updated: 1, unchanged: 0})
   })
 
-  it('an older duplicate with no new extra hosts is unchanged', () => {
-    const current = [base('a', 'https://example.com/', {lastOpenedAt: 900, extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {extraHosts: ['cdn.example.net']})]
+  it('rules merge by host and never with a bookmark', () => {
+    const rule = {rule: true} as const
+    const current = [base('r', 'https://cdn.test/', rule), base('b', 'https://example.com/')]
+    const incoming = [base('x', 'https://cdn.test/other', rule), base('y', 'https://example.com/', rule)]
+    const result = mergeEntries(current, incoming)
+    expect(result.entries.map((e) => e.id)).toEqual(['r', 'b', 'y'])
+  })
+
+  it('an older duplicate that changes nothing is unchanged', () => {
+    const current = [base('a', 'https://example.com/', {lastOpenedAt: 900})]
+    const incoming = [base('x', 'https://example.com/')]
     expect(mergeEntries(current, incoming)).toMatchObject({updated: 0, unchanged: 1, changed: []})
-  })
-
-  it('site and exact entries for the same host are different entries', () => {
-    const current = [base('a', 'https://example.com/')]
-    const incoming = [{...base('b', 'https://example.com/'), matchMode: 'exact' as const}]
-    expect(mergeEntries(current, incoming).added).toBe(1)
   })
 
   it('re-ids an incoming entry whose id collides with a different current entry', () => {

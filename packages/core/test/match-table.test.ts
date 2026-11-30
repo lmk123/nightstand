@@ -111,7 +111,8 @@ describe('table', () => {
   })
   it('leaves paused entries out', async () => {
     const table = await buildMatchTable([
-      {url: 'https://example.com/', matchMode: 'site', extraHosts: ['cdn.example.net'], paused: true},
+      {url: 'https://example.com/', matchMode: 'site', paused: true},
+      {url: 'https://cdn.example.net/', matchMode: 'site', paused: true},
       {url: 'https://example.org/a', matchMode: 'exact', paused: true},
       {url: 'https://example.info/', matchMode: 'site'}
     ])
@@ -123,21 +124,16 @@ describe('table', () => {
     expect(await m.matches('https://example.org/a')).toBe(false)
     expect(await m.matches('https://example.info/')).toBe(true)
   })
-  it('hashes extra hosts as site hosts, for exact entries too', async () => {
-    const table = await buildMatchTable([
-      {url: 'https://example.com/', matchMode: 'site', extraHosts: ['twimg.com', 'example.com']},
-      {url: 'https://example.org/a', matchMode: 'exact', extraHosts: ['pay.example.net']}
-    ])
-    expect(table.site).toHaveLength(3)
-    expect(table.exact).toHaveLength(1)
+  it('hashes a rule entry like any site entry', async () => {
+    const rule = {url: 'https://twimg.com/', matchMode: 'site' as const, rule: true}
+    const table = await buildMatchTable([{url: 'https://example.com/', matchMode: 'site'}, rule])
+    expect(table.site).toHaveLength(2)
     expect(JSON.stringify(table)).not.toMatch(/example|twimg/)
     const m = createMatcher(table)
     expect(await m.matches('https://video.twimg.com/v.mp4')).toBe(true)
-    expect(await m.matches('https://pay.example.net/checkout')).toBe(true)
     expect(await m.matches('https://example.net/')).toBe(false)
-    expect(await m.matches('https://example.org/a')).toBe(true)
-    expect(await m.matches('https://example.org/b')).toBe(false)
   })
+
   it('different salts give different hashes; same salt is stable', async () => {
     const entries = [{url: 'https://example.com/', matchMode: 'site' as const}]
     const salt = newMatchSalt()

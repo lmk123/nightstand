@@ -36,31 +36,40 @@
     "message": "編輯"
   },
   "pauseEntry": {
-    "message": "暫停：暫時不遮住、也不刪除這個網站的瀏覽記錄"
+    "message": "暫停這個網站：暫時不遮住、也不刪除這個網站的瀏覽記錄"
   },
   "resumeEntry": {
-    "message": "恢復：會再刪除一次這個網站的瀏覽記錄和書籤"
+    "message": "恢復這個網站：會再刪除一次這個網站的瀏覽記錄和書籤"
   },
   "entryPaused": {
     "message": "已暫停"
   },
-  "pauseOverlap": {
-    "message": "已暫停，但 $TITLES$ 仍在保護這個網站的部分或全部網址，這些網址仍會被遮住、瀏覽記錄仍會被刪除。要完全暫停，請把它們也暫停。",
-    "placeholders": {
-      "titles": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
+  "entryRule": {
+    "message": "規則"
   },
-  "listLocale": {
-    "message": "zh-TW"
+  "savedOnPausedSite": {
+    "message": "這個網站已暫停，新項目也處於暫停狀態；在清單中恢復這個網站後才會保護它。"
+  },
+  "listViewTitle": {
+    "message": "顯示方式"
+  },
+  "listViewBySite": {
+    "message": "依網站分組"
+  },
+  "listViewShowRules": {
+    "message": "顯示規則項目"
   },
   "delete": {
     "message": "刪除"
   },
   "confirmDelete": {
     "message": "確認刪除"
+  },
+  "deleteLastWarning": {
+    "message": "刪除後，這個網站或網址不再受保護：以後造訪會留下瀏覽記錄，網址列也可能出現它的建議。"
+  },
+  "keepAsRule": {
+    "message": "改為只作為規則保留"
   },
   "cancel": {
     "message": "取消"
@@ -74,26 +83,8 @@
   "saveNoticeSite": {
     "message": "確認儲存後，會立即刪除這個網站（含所有子網域）的："
   },
-  "saveNoticeSiteExtra": {
-    "message": "確認儲存後，會立即刪除這個網站和 $COUNT$ 個附加網域（都含所有子網域）的：",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
   "saveNoticeExact": {
     "message": "確認儲存後，會立即刪除這個網址的："
-  },
-  "saveNoticeExactExtra": {
-    "message": "確認儲存後，會立即刪除這個網址，以及 $COUNT$ 個附加網域（含所有子網域）的：",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
   },
   "saveNoticeHistory": {
     "message": "$COUNT$ 個網頁的瀏覽記錄",
@@ -135,7 +126,7 @@
     "message": "這個網站的分頁還開著時，出現「切換到這個分頁」的建議是正常的，關掉分頁再試。"
   },
   "saveCheckIfStill": {
-    "message": "如果還有：看那條建議的網址，網域不一樣就把它加進這個項目的「附加網域」；也可以用方向鍵選取它，按 Shift+Delete（Mac 上是 Shift+Fn+Delete）刪掉。"
+    "message": "如果還有：看那條建議的網址，網域不一樣就為它新增一個「只作為規則」的項目；也可以用方向鍵選取它，按 Shift+Delete（Mac 上是 Shift+Fn+Delete）刪掉。"
   },
   "saveCheckDismiss": {
     "message": "知道了"
@@ -270,17 +261,29 @@
   "matchExact": {
     "message": "僅此網址"
   },
-  "fieldExtraHosts": {
-    "message": "附加網域（$COUNT$）",
+  "matchExactHint": {
+    "message": "在這個網站上開啟的其他頁面不會被清除，不適合用來儲存閱讀進度。"
+  },
+  "matchRule": {
+    "message": "整個網站，只作為規則"
+  },
+  "matchRuleHint": {
+    "message": "只清除瀏覽記錄，不當書籤用，清單中預設不顯示。適合付款頁、影片伺服器這類網站會跳去的其他網域。"
+  },
+  "moveHereHint": {
+    "message": "這個網站已經收藏過。可以把既有的項目更新到這個網址（例如儲存閱讀進度），也可以在下面另存為新項目。"
+  },
+  "moveHere": {
+    "message": "把「$TITLE$」更新到這個網址",
     "placeholders": {
-      "count": {
+      "title": {
         "content": "$1",
-        "example": "2"
+        "example": "Reading"
       }
     }
   },
-  "fieldExtraHostsHint": {
-    "message": "每行一個網域，含所有子網域，也可以直接貼上網址。用於這個網站會跳轉過去的其他網域，例如付款頁面、播放影片的網域；它們的記錄會一起刪除。"
+  "useCurrentUrl": {
+    "message": "使用目前網頁的網址"
   },
   "errInvalidUrl": {
     "message": "請輸入以 http 或 https 開頭的網址"
@@ -300,15 +303,6 @@
       "title": {
         "content": "$1",
         "example": "Example"
-      }
-    }
-  },
-  "errExtraHost": {
-    "message": "無法辨識的網域：$TEXT$",
-    "placeholders": {
-      "text": {
-        "content": "$1",
-        "example": "ftp://x"
       }
     }
   },
@@ -586,8 +580,8 @@
       }
     }
   },
-  "bmImportPausedSkipped": {
-    "message": "另有 $COUNT$ 個網站已在清單中但處於暫停狀態，沒有匯入，書籤保留，瀏覽記錄也沒有清除；要保護它們，請在清單中恢復。",
+  "bmImportPausedKept": {
+    "message": "另有 $COUNT$ 個書籤屬於已暫停的網站：書籤保留，瀏覽記錄也沒有清除；要保護它們，請在清單中恢復這些網站。",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -649,16 +643,16 @@
     "message": "想讓網址列完全不再建議這個網站，請選「整個網站」。"
   },
   "faqExtraLink": {
-    "message": "附加網域是什麼？怎麼找？"
+    "message": "規則項目是什麼？怎麼找要加的網域？"
   },
   "faqExtraQ": {
-    "message": "「附加網域」是什麼？怎麼找到要填的網域？"
+    "message": "「只作為規則」的項目是什麼？怎麼找到要加的網域？"
   },
   "faqExtra1": {
     "message": "有些網站會把你帶到別的網域：付款時跳到專門的付款頁面，播放影片時直接開啟影片伺服器的網址（例如 video.twimg.com）。這些網域不屬於網站本身，「整個網站」管不到，它們的記錄會留在歷史裡，網址列照樣會建議。"
   },
   "faqExtra2": {
-    "message": "把它們填進項目的「附加網域」，每行一個。附加網域一律按「整個網站」處理，含所有子網域，和項目本身選哪種範圍無關：儲存時刪除它們既有的瀏覽記錄和書籤，以後每次造訪也會自動刪除，鎖定時照常。"
+    "message": "為每個這樣的網域新增一個項目，清除範圍選「整個網站，只作為規則」。它和一般項目一樣：儲存時刪除這個網域（含所有子網域）既有的瀏覽記錄和書籤，以後每次造訪也會自動刪除，鎖定時照常；只是它不當書籤用，清單中預設不顯示（可以在清單的「顯示方式」裡開啟）。"
   },
   "faqExtraFindTitle": {
     "message": "怎麼找到這些網域"
@@ -673,7 +667,7 @@
     "message": "網站名稱或頁面標題裡的詞：跳到別的網域的頁面，標題裡往往還帶著網站名稱，網址卻是另一個網域。"
   },
   "faqExtraFind4": {
-    "message": "看每筆結果旁邊顯示的網域，和網站本身不一樣的就是要填的附加網域。也可以複製那筆記錄的網址直接貼進來，儲存時會自動取出網域。"
+    "message": "看每筆結果旁邊顯示的網域，和網站本身不一樣的就是要加的網域。也可以複製那筆記錄的網址，直接貼進新項目的網址欄。"
   },
   "faqExtraTip": {
     "message": "最好在新增項目之前先查：儲存後網站本身的記錄已經刪掉，只能靠標題裡的詞去找。另外別填常用的大型網站（例如 google.com）：它和所有子網域的記錄都會被刪除。"

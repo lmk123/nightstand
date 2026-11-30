@@ -1,6 +1,6 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord} from './guards.ts'
-import {entryKey, entrySiteHosts, type VaultData, type VaultEntry} from './model.ts'
+import {entryKey, type VaultData, type VaultEntry} from './model.ts'
 import {migrateStoredVault, type StoredVault} from './storage-format.ts'
 import {openVault, unlockWithPassphrase, unlockWithRecoveryCode} from './crypto/envelope.ts'
 import {looksLikeRecoveryCode} from './crypto/recovery-code.ts'
@@ -87,19 +87,14 @@ function recency(entry: VaultEntry): number {
   return Math.max(entry.createdAt, entry.lastOpenedAt ?? 0)
 }
 
-/** Both entries' extra hosts, current ones first, without the entry's own host. */
-function unionHosts(existing: VaultEntry, incoming: VaultEntry): string[] {
-  const own = new Set(entrySiteHosts({...existing, extraHosts: []}))
-  return [...new Set([...existing.extraHosts, ...incoming.extraHosts])].filter((h) => !own.has(h))
-}
-
 /**
  * Merges imported entries into the current ones. Duplicates are matched by
- * `entryKey` (match mode + normalized host or URL); the more recent of the
- * two wins, keeping the current entry's id and the higher open count. Extra
- * hosts are the union of both, so an older copy can still add hosts.
- * An entry stays paused only if both copies are. Imported entries that are
- * new are appended in their original order (paused ones stay paused).
+ * `entryKey` (a bookmark's normalized address, a rule's host); the more
+ * recent of the two wins, keeping the current entry's id and the higher open
+ * count. A merge never drops protection: the result protects the whole site
+ * if either copy did, and stays paused only if both copies are. Imported
+ * entries that are new are appended in their original order (paused ones
+ * stay paused).
  */
 export function mergeEntries(
   current: readonly VaultEntry[],
@@ -130,29 +125,28 @@ export function mergeEntries(
     }
     const existing = entries[existingIndex]!
     // Edits don't change `createdAt` / `lastOpenedAt`, so recency can't tell
-    // which copy has the newer extra hosts: keep both sides' (a merge never
-    // drops protection).
-    const extraHosts = unionHosts(existing, entry)
-    // Paused only when both copies are, whichever is newer: like extra
-    // hosts, a merge never drops protection.
+    // which copy has the newer match mode: the wider one wins.
+    const matchMode = existing.matchMode === 'site' || entry.matchMode === 'site' ? 'site' : 'exact'
     const paused = existing.paused === true && entry.paused === true
     if (recency(entry) > recency(existing)) {
-      entries[existingIndex] = {
+      const next: VaultEntry = {
         ...entry,
         id: existing.id,
-        extraHosts,
+        matchMode,
         openCount: Math.max(existing.openCount, entry.openCount)
       }
-      // Same host, so the icon still fits; a newer entry without one (saved
-      // where no icon was cached) shouldn't wipe it.
+      // Same address, so the icon still fits; a newer entry without one
+      // (saved where no icon was cached) shouldn't wipe it.
       const icon = entry.icon ?? existing.icon
-      if (icon !== undefined) entries[existingIndex].icon = icon
-      if (!paused) delete entries[existingIndex].paused
+      if (icon !== undefined) next.icon = icon
+      if (!paused) delete next.paused
+      entries[existingIndex] = next
       changedAt.add(existingIndex)
       updated++
-    } else if (extraHosts.length > existing.extraHosts.length || (existing.paused === true) !== paused) {
-      entries[existingIndex] = {...existing, extraHosts}
-      if (!paused) delete entries[existingIndex].paused
+    } else if (matchMode !== existing.matchMode || (existing.paused === true) !== paused) {
+      const next: VaultEntry = {...existing, matchMode}
+      if (!paused) delete next.paused
+      entries[existingIndex] = next
       changedAt.add(existingIndex)
       updated++
     } else {

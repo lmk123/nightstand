@@ -77,13 +77,13 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'notes')).toBe(true)
     await addEntry(p, 'www.Example.com/foo')
-    // Same site under another spelling is a duplicate…
+    // The same address under another spelling is a duplicate, whatever the mode.
     await clickText(p, '手动添加')
-    await p.type('#url', 'http://WWW.example.com/bar')
+    await p.type('#url', 'http://WWW.example.com/foo/')
+    await (await p.$$('[data-slot=radio-group-item]'))[1]?.click()
     await clickText(p, '保存')
     await waitText(p, '已经收藏过')
     await clickText(p, '取消')
-    // …but the same host as an exact entry is not.
     await addEntry(p, 'example.org/page?q=1', 'exact')
     // Saved without a title: the list shows a neutral name, never the domain.
     expect(await listItems(p)).toEqual(['未未命名', '未未命名'])

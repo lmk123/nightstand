@@ -8,7 +8,7 @@ Nightstand is a browser extension that runs entirely on your device. It has no a
 
 ## What Nightstand handles, and where it stays
 
-- **The sites you save** (their URLs, titles, extra domains and site icons). They are encrypted with a key derived from your passphrase and stored in your browser's local extension storage. They are never synced or sent anywhere.
+- **The sites you save** (their URLs, titles, site icons and the list's display options). They are encrypted with a key derived from your passphrase and stored in your browser's local extension storage. They are never synced or sent anywhere.
 - **A match table** of salted SHA-256 hashes of the saved sites' host names and URLs, stored in the same local storage, so history can be cleaned while your list is locked.
 - **Your browsing history and bookmarks.** Nightstand reads them only on your device, to find and delete the entries that belong to the sites you saved. It does not record, keep or transmit them.
 - **Your open tabs.** Nightstand reads the current tab's URL and title when you ask to add it, and finds the tabs of saved sites when you use the quick-close shortcut.
@@ -42,7 +42,7 @@ Nightstand 是一个完全在本机运行的浏览器扩展：没有账号、没
 
 ### Nightstand 处理哪些数据，存在哪里
 
-- **你收藏的网站**（网址、标题、附加域名和网站图标）：用由你的口令派生的密钥加密后，存在浏览器本地的扩展存储里，从不同步、从不上传。
+- **你收藏的网站**（网址、标题、网站图标和列表的显示方式）：用由你的口令派生的密钥加密后，存在浏览器本地的扩展存储里，从不同步、从不上传。
 - **匹配表**：收藏网站的主机名和网址加盐后的 SHA-256 哈希，存在同一个本地存储里，用于在列表锁定时照样清理浏览记录。
 - **浏览记录和书签**：只在本机读取，用来找出并删除属于你收藏的网站的条目；不记录、不保留、不传输。
 - **打开的标签页**：你要求添加当前页时读取它的网址和标题；使用快速收起快捷键时找出收藏网站的标签页。

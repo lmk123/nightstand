@@ -5,11 +5,11 @@ import {t, type MessageKey} from '@/platform/i18n'
 import {Header} from '../components/Header'
 import {viewClass} from '../components/styles'
 
-export type FaqTopic = 'matchMode' | 'extraHosts' | 'enhancedMode' | 'storage' | 'secrets'
+export type FaqTopic = 'matchMode' | 'rules' | 'enhancedMode' | 'storage' | 'secrets'
 
 const TOPICS: {id: FaqTopic; question: MessageKey}[] = [
   {id: 'matchMode', question: 'faqMatchQ'},
-  {id: 'extraHosts', question: 'faqExtraQ'},
+  {id: 'rules', question: 'faqExtraQ'},
   {id: 'enhancedMode', question: 'faqCoverQ'},
   {id: 'storage', question: 'faqStoreQ'},
   {id: 'secrets', question: 'faqSecretQ'}
@@ -45,7 +45,7 @@ export function Faq({initial, onBack}: {initial?: FaqTopic; onBack: () => void})
 
   const body: Record<FaqTopic, ReactNode> = {
     matchMode: <MatchModeAnswer />,
-    extraHosts: <ExtraHostsAnswer />,
+    rules: <RulesAnswer />,
     enhancedMode: <EnhancedModeAnswer />,
     storage: <StorageAnswer />,
     secrets: <SecretsAnswer />
@@ -147,7 +147,7 @@ function MatchModeAnswer() {
   )
 }
 
-function ExtraHostsAnswer() {
+function RulesAnswer() {
   return (
     <>
       <p>{t('faqExtra1')}</p>

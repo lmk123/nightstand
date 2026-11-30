@@ -1,8 +1,10 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
-import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal} from 'lucide-react'
-import {searchEntries, type VaultEntry} from '@nightstand/core'
+import {AppWindow, Eye, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal} from 'lucide-react'
+import {searchEntries, siteGroups, visibleEntries, type ListView, type VaultEntry, type VaultSettings} from '@nightstand/core'
 import {cn} from 'cn'
 import {Button} from '@/components/ui/button'
+import {Label} from '@/components/ui/label'
+import {Switch} from '@/components/ui/switch'
 import {t} from '@/platform/i18n'
 import {SiteAvatar} from '../components/Avatar'
 import {CoverNotice} from '../components/CoverNotice'
@@ -14,6 +16,9 @@ import {entryTitle} from '../title'
 
 export function VaultList({
   entries,
+  listView,
+  showRules,
+  onChangeView,
   notice,
   skipCoverNotice,
   onSkipCoverNotice,
@@ -26,12 +31,17 @@ export function VaultList({
   onLock
 }: {
   entries: VaultEntry[]
+  /** Flat, or grouped by site (see `siteGroups`). */
+  listView: ListView
+  /** Rule-only entries are listed too. */
+  showRules: boolean
+  onChangeView: (patch: Pick<VaultSettings, 'listView' | 'showRules'>) => Promise<void>
   notice?: React.ReactNode
   skipCoverNotice: boolean
   onSkipCoverNotice: (skip: boolean) => Promise<void>
   onOpen: (entry: VaultEntry) => void
   onEdit: (entry: VaultEntry) => void
-  /** Pauses an active entry or resumes a paused one. */
+  /** Pauses an active entry's site or resumes a paused one's. */
   onTogglePause: (entry: VaultEntry) => void
   onAddCurrent: () => void
   onAddManual: () => void
@@ -40,6 +50,7 @@ export function VaultList({
 }) {
   const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [viewOpen, setViewOpen] = useState(false)
   // The header toggle's prefs and `turnOn`, while the sheet before turning on is open.
   const [coverNotice, setCoverNotice] = useState<{mute: boolean; granted: boolean; turnOn: () => void} | null>(null)
   // "Don't show again" counts only once access is granted (without it, the tick
@@ -47,7 +58,15 @@ export function VaultList({
   // known, turning on waits: the toggle is disabled while off.
   const access = usePageAccess()
   const showCoverNotice = !skipCoverNotice || access !== true
-  const visible = useMemo(() => searchEntries(entries, query), [entries, query])
+  const shown = useMemo(() => visibleEntries(entries, showRules), [entries, showRules])
+  // Grouped like the whole vault (hidden rules included), so a group here is
+  // exactly what its pause button pauses.
+  const groups = useMemo(
+    () => (listView === 'site' ? siteGroups(searchEntries(shown, query), entries) : null),
+    [listView, shown, query, entries]
+  )
+  // In display order, for the arrow keys.
+  const visible = useMemo(() => (groups ? groups.flatMap((g) => g.entries) : searchEntries(shown, query)), [groups, shown, query])
   // Opening a site is never a single click: a stray click on a shared screen
   // must not load it. A click (or the arrow keys) only selects a row; its
   // "Open" button or Enter opens it. While searching, the first match is
@@ -69,6 +88,83 @@ export function VaultList({
     listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'})
   }, [selected])
 
+  function row(entry: VaultEntry) {
+    const isSelected = entry.id === selected?.id
+    return (
+      <li
+        key={entry.id}
+        aria-current={isSelected || undefined}
+        className={cn(
+          'group flex h-12 shrink-0 items-center gap-1 rounded-[10px] pr-1.5',
+          isSelected ? 'bg-accent text-accent-foreground shadow-[inset_0_0_0_1px_var(--accent-line)]' : 'hover:bg-muted'
+        )}
+      >
+        <button
+          type="button"
+          className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
+          onClick={(e) => {
+            setSelectedId(entry.id)
+            // A mouse click hands focus back to the search box, where ↑↓ and ↵
+            // work (detail 0 = a keyboard "click": keep focus on the row).
+            if (e.detail > 0) searchRef.current?.focus()
+          }}
+          onKeyDown={(e) => {
+            // A row reached with Tab: the first Enter selects it, the next opens it.
+            if (e.key === 'Enter' && isSelected) {
+              e.preventDefault()
+              onOpen(entry)
+            }
+          }}
+        >
+          {/* Title only: some domains are revealing on their own, so a row
+              never shows its URL, not even in a tooltip. */}
+          <span className={cn('contents', entry.paused && '*:opacity-50')}>
+            <SiteAvatar text={entryTitle(entry)} icon={entry.icon} />
+            <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{entryTitle(entry)}</span>
+          </span>
+          {entry.rule && (
+            <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryRule')}</span>
+          )}
+          {entry.paused && (
+            <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>
+          )}
+        </button>
+        {/* Always shown on a paused row, so it is clear how to resume. */}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn(
+            'rounded-lg',
+            isSelected
+              ? 'hover:bg-accent-line/60 text-accent-foreground'
+              : !entry.paused && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+          )}
+          onClick={() => onTogglePause(entry)}
+          aria-label={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
+          title={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
+        >
+          {entry.paused ? <Play /> : <Pause />}
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn('rounded-lg', isSelected ? 'hover:bg-accent-line/60 text-accent-foreground' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
+          onClick={() => onEdit(entry)}
+          aria-label={t('edit')}
+          title={t('edit')}
+        >
+          <Pencil />
+        </Button>
+        {isSelected && (
+          // The ↵ hint is a pseudo-element, so the button's text stays just "打开".
+          <Button size="sm" className="rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']" onClick={() => onOpen(entry)}>
+            {t('vaultOpen')}
+          </Button>
+        )}
+      </li>
+    )
+  }
+
   function moveSelection(step: 1 | -1) {
     if (visible.length === 0) return
     const at = selected ? visible.indexOf(selected) : -1
@@ -86,7 +182,7 @@ export function VaultList({
           title={
             <>
               {t('vaultTitle')}
-              <span className="bg-track text-subtle-foreground rounded-full px-2 py-px text-xs font-medium">{entries.length}</span>
+              <span className="bg-track text-subtle-foreground rounded-full px-2 py-px text-xs font-medium">{shown.length}</span>
             </>
           }
           actions={
@@ -102,6 +198,18 @@ export function VaultList({
                     : undefined
                 }
               />
+              <Button
+                variant="ghost"
+                size="icon-lg"
+                className={cn('text-subtle-foreground rounded-[10px]', viewOpen && 'bg-muted')}
+                onClick={() => setViewOpen((open) => !open)}
+                aria-expanded={viewOpen}
+                aria-controls="list-view"
+                aria-label={t('listViewTitle')}
+                title={t('listViewTitle')}
+              >
+                <Eye />
+              </Button>
               <Button
                 variant="ghost"
                 size="icon-lg"
@@ -125,8 +233,18 @@ export function VaultList({
             </>
           }
         />
+        {viewOpen && (
+          <section id="list-view" aria-label={t('listViewTitle')} className="panel divide-line mx-3 mb-2 grid grid-cols-1 divide-y">
+            <ViewSwitch checked={listView === 'site'} onChange={(on) => void onChangeView({listView: on ? 'site' : 'flat'})}>
+              {t('listViewBySite')}
+            </ViewSwitch>
+            <ViewSwitch checked={showRules} onChange={(on) => void onChangeView({showRules: on})}>
+              {t('listViewShowRules')}
+            </ViewSwitch>
+          </section>
+        )}
         {notice}
-        {entries.length > 0 && (
+        {shown.length > 0 && (
           <div className="px-3 pb-2">
             <label className="bg-card focus-within:border-ring focus-within:ring-ring/25 flex h-10 items-center gap-2 rounded-[10px] border px-3 focus-within:ring-3">
               <Search className="text-muted-foreground size-4 shrink-0" aria-hidden />
@@ -156,83 +274,29 @@ export function VaultList({
           </div>
         )}
         <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
-          {entries.length === 0 && <li className="text-muted-foreground px-6 py-8 text-center text-[13px] leading-relaxed">{t('vaultEmpty')}</li>}
-          {entries.length > 0 && visible.length === 0 && (
+          {shown.length === 0 && <li className="text-muted-foreground px-6 py-8 text-center text-[13px] leading-relaxed">{t('vaultEmpty')}</li>}
+          {shown.length > 0 && visible.length === 0 && (
             <li className="text-muted-foreground p-6 text-center text-[13px]">{t('noMatches')}</li>
           )}
-          {visible.map((entry) => {
-            const isSelected = entry.id === selected?.id
-            return (
-              <li
-                key={entry.id}
-                aria-current={isSelected || undefined}
-                className={cn(
-                  'group flex h-12 shrink-0 items-center gap-1 rounded-[10px] pr-1.5',
-                  isSelected ? 'bg-accent text-accent-foreground shadow-[inset_0_0_0_1px_var(--accent-line)]' : 'hover:bg-muted'
-                )}
-              >
-                <button
-                  type="button"
-                  className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
-                  onClick={(e) => {
-                    setSelectedId(entry.id)
-                    // A mouse click hands focus back to the search box, where ↑↓ and ↵
-                    // work (detail 0 = a keyboard "click": keep focus on the row).
-                    if (e.detail > 0) searchRef.current?.focus()
-                  }}
-                  onKeyDown={(e) => {
-                    // A row reached with Tab: the first Enter selects it, the next opens it.
-                    if (e.key === 'Enter' && isSelected) {
-                      e.preventDefault()
-                      onOpen(entry)
-                    }
-                  }}
-                >
-                  {/* Title only: some domains are revealing on their own, so the
-                      list never shows the URL or the extra hosts, not even in a tooltip. */}
-                  <span className={cn('contents', entry.paused && '*:opacity-50')}>
-                    <SiteAvatar text={entryTitle(entry)} icon={entry.icon} />
-                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{entryTitle(entry)}</span>
-                  </span>
-                  {entry.paused && (
-                    <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>
-                  )}
-                </button>
-                {/* Always shown on a paused row, so it is clear how to resume. */}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn(
-                    'rounded-lg',
-                    isSelected
-                      ? 'hover:bg-accent-line/60 text-accent-foreground'
-                      : !entry.paused && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                  )}
-                  onClick={() => onTogglePause(entry)}
-                  aria-label={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
-                  title={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
-                >
-                  {entry.paused ? <Play /> : <Pause />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn('rounded-lg', isSelected ? 'hover:bg-accent-line/60 text-accent-foreground' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-                  onClick={() => onEdit(entry)}
-                  aria-label={t('edit')}
-                  title={t('edit')}
-                >
-                  <Pencil />
-                </Button>
-                {isSelected && (
-                  // The ↵ hint is a pseudo-element, so the button's text stays just "打开".
-                  <Button size="sm" className="rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']" onClick={() => onOpen(entry)}>
-                    {t('vaultOpen')}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
+          {groups
+            ? groups.map((group) => (
+                <li key={group.key} className="flex shrink-0 flex-col gap-0.5">
+                  {/* The domain stays blurred until pointed at or focused: the
+                      list is on screen while sharing it, and some domains are
+                      revealing on their own. */}
+                  <div
+                    tabIndex={0}
+                    className="group/site focus-visible:ring-ring/50 flex h-8 items-center gap-2 rounded-lg px-2 pt-1 outline-none focus-visible:ring-2"
+                  >
+                    <SiteAvatar text={group.key} icon={group.entries.find((e) => e.icon)?.icon} />
+                    <span className="text-subtle-foreground min-w-0 flex-1 truncate text-xs font-semibold blur-[4px] transition-[filter] group-hover/site:blur-none group-focus-visible/site:blur-none">
+                      {group.key}
+                    </span>
+                  </div>
+                  <ul className="flex flex-col gap-0.5 pl-4">{group.entries.map(row)}</ul>
+                </li>
+              ))
+            : visible.map(row)}
         </ul>
         {visible.length > 0 && (
           <p className="text-muted-foreground px-[18px] py-1.5 text-[11px]" aria-hidden>
@@ -261,5 +325,14 @@ export function VaultList({
         />
       )}
     </div>
+  )
+}
+
+function ViewSwitch({checked, onChange, children}: {checked: boolean; onChange: (on: boolean) => void; children: React.ReactNode}) {
+  return (
+    <Label className="flex min-h-11 items-center justify-between gap-3 px-3 text-[13px] font-normal">
+      {children}
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </Label>
   )
 }

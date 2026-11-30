@@ -98,18 +98,22 @@ export async function onboard(page: Page, passphrase: string): Promise<string> {
   return code
 }
 
-/** Adds an entry through the form; `notice: false` when the save notice was turned off. */
+/**
+ * Adds an entry through the form; `notice: false` when no save notice shows
+ * (turned off, or the vault already protects it all).
+ */
 export async function addEntry(
   page: Page,
   url: string,
-  mode: 'site' | 'exact' = 'site',
+  mode: 'site' | 'exact' | 'rule' = 'site',
   {notice = true}: {notice?: boolean} = {}
 ): Promise<void> {
   await clickText(page, '手动添加')
   await page.type('#url', url)
-  if (mode === 'exact') {
+  if (mode !== 'site') {
+    // Whole site, this URL only, whole site as a rule only.
     const radios = await page.$$('[data-slot=radio-group-item]')
-    await radios[1]?.click()
+    await radios[mode === 'exact' ? 1 : 2]?.click()
   }
   await clickText(page, '保存')
   if (notice) await clickText(page, '确认保存')

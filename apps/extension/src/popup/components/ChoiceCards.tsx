@@ -9,7 +9,7 @@ export function ChoiceCards<T extends string>({
   onChange
 }: {
   value: T
-  options: {value: T; label: string}[]
+  options: {value: T; label: string; hint?: string}[]
   onChange: (value: T) => void
 }) {
   return (
@@ -25,7 +25,14 @@ export function ChoiceCards<T extends string>({
           )}
         >
           <RadioGroupItem value={option.value} />
-          {option.label}
+          {option.hint ? (
+            <span className="flex min-w-0 flex-col gap-0.5">
+              {option.label}
+              <span className="text-muted-foreground text-xs leading-snug">{option.hint}</span>
+            </span>
+          ) : (
+            option.label
+          )}
         </Label>
       ))}
     </RadioGroup>

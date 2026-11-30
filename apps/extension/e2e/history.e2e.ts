@@ -100,56 +100,37 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
-  it('says when other entries still protect a paused site, and stops once they are paused too', async () => {
+  it('pausing pauses the whole site; a new entry on a paused site joins it paused', async () => {
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'notes')).toBe(true)
-    await addEntry(p, 'http://example.com/page', 'exact')
-    await addEntry(p, 'sub.example.com')
     type Index = {site: string[]; exact: string[]}
+    // Both are on a site example.com already protects: nothing new, so no notice.
+    await addEntry(p, 'http://example.com/page', 'exact', {notice: false})
+    await addEntry(p, 'sub.example.com', 'site', {notice: false})
+    expect(await hasText(p, '请马上检查一下地址栏')).toBe(false)
     // Newest first: sub.example.com, the exact example.com/page, example.org (exact), example.com.
-    let pause = await p.$$('button[aria-label^="暂停"]')
+    const pause = await p.$$('button[aria-label^="暂停"]')
     expect(pause).toHaveLength(4)
-    const overlap = '仍在保护这个网站'
-    const noticeText = () =>
-      p.evaluate(
-        (overlap) => [...document.querySelectorAll('[role=status]')].map((el) => el.textContent ?? '').find((t) => t.includes(overlap)) ?? null,
-        overlap
-      )
-    // The whole site: both newer entries still cover part of it. The check
-    // from the last save is still pending: it stays, and the overlap notice
-    // shows once it is dismissed.
-    await pause[3]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).site.length === 1)
-    await waitText(p, '已暂停')
-    expect(await hasText(p, '请马上检查一下地址栏')).toBe(true)
-    expect(await hasText(p, overlap)).toBe(false)
-    await clickText(p, '知道了')
-    await waitText(p, overlap)
-    const both = await noticeText()
-    // The page overlaps nothing active now, but sub.example.com still covers
-    // part of example.com: that notice stays, now naming only sub.example.com.
-    pause = await p.$$('button[aria-label^="暂停"]')
-    await pause[1]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).exact.length === 1)
-    await p.waitForFunction(
-      (overlap, before) => {
-        const text = [...document.querySelectorAll('[role=status]')].map((el) => el.textContent ?? '').find((t) => t.includes(overlap))
-        return text !== undefined && text !== before
-      },
-      {},
-      overlap,
-      both
-    )
-    // Pausing sub.example.com too: nothing active overlaps example.com any more.
-    pause = await p.$$('button[aria-label^="暂停"]')
+    // Pausing one pauses every entry on example.com, not example.org.
     await pause[0]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).site.length === 0)
-    await p.waitForFunction((overlap) => !document.body.textContent?.includes(overlap), {}, overlap)
-    // Back as the later tests expect: example.com protected, the extra entries left paused.
-    const resume = await p.$$('button[aria-label^="恢复"]')
-    expect(resume).toHaveLength(3)
-    await resume[2]!.click()
-    await waitStorage(s, (snap) => (snap.index as Index).site.length === 1)
+    await waitStorage(s, (snap) => (snap.index as Index).site.length === 0 && (snap.index as Index).exact.length === 1)
+    await p.waitForFunction(() => document.querySelectorAll('button[aria-label^="恢复"]').length === 3)
+    await visit(s, 'http://example.com/while-paused')
+    expect(await historyUrls(s)).toContain('http://example.com/while-paused')
+
+    // A new entry on the paused site is saved paused: nothing deleted, no notice.
+    await addEntry(p, 'example.com/new', 'site', {notice: false})
+    await waitText(p, '这个网站已暂停，新条目也处于暂停状态')
+    await p.waitForFunction(() => document.querySelectorAll('button[aria-label^="恢复"]').length === 4)
+    expect(((await storageSnapshot(s)).index as Index).site).toHaveLength(0)
+    expect(await historyUrls(s)).toContain('http://example.com/while-paused')
+
+    // Resuming any of them resumes the whole site and cleans what it left.
+    await (await p.$('button[aria-label^="恢复"]'))!.click()
+    await waitStorage(s, (snap) => (snap.index as Index).site.length === 2 && (snap.index as Index).exact.length === 2)
+    await waitText(p, '请马上检查一下地址栏')
+    expect(await historyUrls(s)).not.toContain('http://example.com/while-paused')
+    expect(await hasText(p, '已暂停')).toBe(false)
     await p.close()
   })
 

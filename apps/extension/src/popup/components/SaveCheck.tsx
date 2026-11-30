@@ -38,7 +38,7 @@ export function SaveCheck({onDismiss}: {onDismiss: (skipFromNow: boolean) => voi
         ))}
       </ol>
       <div className="[&_button]:text-warn-foreground/80 [&_button:hover]:text-warn-foreground">
-        <HelpLink topic="extraHosts" label="faqExtraLink" />
+        <HelpLink topic="rules" label="faqExtraLink" />
       </div>
       <div className="flex items-center justify-between gap-2">
         <Label className="flex min-h-9 items-center gap-2 text-[13px] font-normal">

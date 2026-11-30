@@ -7,6 +7,8 @@ import {
   createEntry,
   findDuplicate,
   hostOf,
+  joinsPausedGroup,
+  sameSiteIcon,
   type MatchMode,
   type VaultData,
   type VaultEntry
@@ -27,8 +29,9 @@ import {HelpLink} from '../help'
 const ICON_CONCURRENCY = 6
 
 /**
- * Move sites from browser bookmarks into Nightstand. Optionally deletes the
- * original bookmarks; the caller purges history for everything imported.
+ * Move sites from browser bookmarks into Nightstand, one entry per address.
+ * Optionally deletes the original bookmarks; the caller purges history for
+ * everything imported that isn't paused.
  */
 export function BookmarkImport({
   data,
@@ -43,7 +46,7 @@ export function BookmarkImport({
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [matchMode, setMatchMode] = useState<MatchMode>('site')
   const [removeOriginals, setRemoveOriginals] = useState(true)
-  /** The last import: entries added, and paused entries its bookmarks duplicated. */
+  /** The last import: entries added, and bookmarks kept because their site is paused. */
   const [done, setDone] = useState<{added: number; paused: number} | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -68,33 +71,39 @@ export function BookmarkImport({
     setFailed(false)
     try {
       const fresh: VaultEntry[] = []
-      /** Bookmark id → the paused entry it duplicates. */
-      const pausedDuplicates = new Map<string, {entryId: string; url: string}>()
+      /** Bookmark id → its URL, for bookmarks of a paused site (a duplicate, or imported paused). */
+      const onPausedSite = new Map<string, string>()
       const now = Date.now()
       for (const id of selected) {
         const row = byId.get(id)
         if (!row?.url) continue
-        const entry = createEntry({url: row.url, title: row.title, matchMode}, now)
+        let entry = createEntry({url: row.url, title: row.title, matchMode}, now)
         const existing = findDuplicate(data.entries, entry)
-        if (existing?.paused) pausedDuplicates.set(id, {entryId: existing.id, url: row.url})
+        if (existing?.paused) onPausedSite.set(id, row.url)
         if (existing || findDuplicate(fresh, entry)) continue
+        // A paused site stays paused as a whole: a new entry on it joins paused.
+        if (joinsPausedGroup([...data.entries, ...fresh], entry.url)) {
+          entry = {...entry, paused: true}
+          onPausedSite.set(id, row.url)
+        }
         fresh.push(entry)
       }
       // Before the caller purges history, which takes the cached icon with it.
       // Several at once: one after another, a big folder takes long enough
-      // that the popup gets closed and nothing is imported.
-      const added = await mapConcurrent(fresh, ICON_CONCURRENCY, withIcon)
-      // A bookmark for a paused entry adds nothing and stays unprotected: said
-      // in the result, and the bookmark itself is kept, as the site is meant
-      // to show normally while paused. Unless another active entry (already
-      // there or added now) still protects its URL: then it goes as usual.
+      // that the popup gets closed and nothing is imported. A site the vault
+      // already protects has no cached icon left; another entry's is reused.
+      const added = await mapConcurrent(fresh, ICON_CONCURRENCY, async (entry) => {
+        const icon = sameSiteIcon(data.entries, entry.url)
+        return icon ? {...entry, icon} : withIcon(entry)
+      })
+      // A bookmark on a paused site stays unprotected: said in the result, and
+      // the bookmark itself is kept, as the site is meant to show normally
+      // while paused. Unless another active entry (already there or added
+      // now) still protects its URL: then it goes as usual.
       const protecting = [...data.entries, ...added]
-      const paused = new Set<string>()
       const keep = new Set<string>()
-      for (const [id, {entryId, url}] of pausedDuplicates) {
-        if (activeEntriesCoverUrl(protecting, url)) continue
-        paused.add(entryId)
-        keep.add(id)
+      for (const [id, url] of onPausedSite) {
+        if (!activeEntriesCoverUrl(protecting, url)) keep.add(id)
       }
       await onImport(
         added.reduce((next, entry) => addEntry(next, entry), data),
@@ -102,7 +111,7 @@ export function BookmarkImport({
       )
       if (removeOriginals) await removeBookmarks([...selected].filter((id) => !keep.has(id)))
       setSelected(new Set())
-      setDone({added: added.length, paused: paused.size})
+      setDone({added: added.length, paused: keep.size})
     } catch (error) {
       console.error(error)
       setFailed(true)
@@ -168,7 +177,7 @@ export function BookmarkImport({
         {done !== null && (
           <p className="bg-accent text-accent-foreground rounded-[10px] p-2.5 text-xs">
             {t('bmImported', String(done.added))}
-            {done.paused > 0 && <span className="mt-1 block">{t('bmImportPausedSkipped', String(done.paused))}</span>}
+            {done.paused > 0 && <span className="mt-1 block">{t('bmImportPausedKept', String(done.paused))}</span>}
           </p>
         )}
         <Button className={mainButtonClass} disabled={busy || selected.size === 0} onClick={runImport}>

@@ -90,7 +90,8 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const p = await openPopup(s)
     await onboard(p, 'other')
     await addEntry(p, 'example.net')
-    await addEntry(p, 'www.example.com/dup')
+    // The same address as the backup's example.com entry: merged, not added.
+    await addEntry(p, 'www.example.com/')
     await openSettings(p, '备份与恢复')
     // A long file name is truncated instead of widening the view (issue #15).
     const longName = join(tempDir('backup'), `nightstand-${'a-very-long-file-name-'.repeat(4)}20261108.nightstand`)
@@ -175,7 +176,7 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     await p.close()
   })
 
-  it('says when a bookmark duplicates a paused entry instead of silently skipping it', async () => {
+  it('imports a bookmark on a paused site paused, keeps the bookmark and says so', async () => {
     const s = sessions[1]!
     const p = await openPopup(s)
     expect(await submitUnlock(p, 'other')).toBe(true)
@@ -191,11 +192,16 @@ describe.skipIf(!hasChrome)('backup, passphrase management, bookmarks (Chrome)',
     const titles = await Promise.all(labels.map((r) => r.evaluate((el) => el.textContent)))
     await labels[titles.findIndex((t) => t?.startsWith('Alpha again'))]?.click()
     await clickText(p, '导入所选（1）')
-    await waitText(p, '已导入 0 条')
-    await waitText(p, '另有 1 个网站已在列表里但处于暂停状态')
+    await waitText(p, '已导入 1 条')
+    await waitText(p, '另有 1 个书签属于已暂停的网站')
     // "Remove originals" is on by default, but this bookmark's site is paused: it stays.
     const kept = await s.sw.evaluate(() => chrome.bookmarks.search({url: 'https://alpha.example/again'}).then((r) => r.length))
     expect(kept).toBe(1)
+    // It joined the paused site: both Alpha entries show as paused.
+    await p.click('button[aria-label="返回"]')
+    await p.click('button[aria-label="返回"]')
+    await waitText(p, 'Alpha again')
+    expect(await p.$$('button[aria-label^="恢复"]')).toHaveLength(2)
     await p.close()
   })
 })

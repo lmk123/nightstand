@@ -1,24 +1,25 @@
 import {useState} from 'react'
-import {ChevronDown, ChevronUp, EyeOff, RefreshCw, Trash2} from 'lucide-react'
+import {EyeOff, RefreshCw, Trash2} from 'lucide-react'
 import {cn} from 'cn'
 import {
+  coveredByOtherEntries,
   createEntry,
   editEntry,
+  entryCoversUrl,
   findDuplicate,
   isCoreError,
   isUntitled,
-  parseExtraHosts,
+  joinsPausedGroup,
+  normalizeExactUrl,
+  protectsNew,
   type EntryInput,
-  type MatchMode,
   type Prefs,
-  type VaultEntry,
-  widensScope
+  type VaultEntry
 } from '@nightstand/core'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
 import {Input} from '@/components/ui/input'
 import {Label} from '@/components/ui/label'
-import {Textarea} from '@/components/ui/textarea'
 import {findBookmarksFor} from '@/platform/bookmarks'
 import {countHistoryFor} from '@/platform/history'
 import {t} from '@/platform/i18n'
@@ -30,18 +31,28 @@ import {buttonClass, fieldClass, mainButtonClass, outlineButtonClass} from '../c
 import {HelpLink} from '../help'
 import {entryTitle} from '../title'
 
+/** What the form saves: a whole-site or one-address bookmark, or a rule-only entry. */
+type Kind = 'site' | 'exact' | 'rule'
+
 /**
  * Short add/edit form. Unsaved changes are simply dropped when the popup
  * closes — drafts are never persisted (that would put plaintext on disk).
  *
  * Saving wipes the entry's existing history and deletes its bookmarks right
  * away, so unless the user opted out, "save" first shows a notice with what
- * exactly will be deleted, and it has to be confirmed.
+ * exactly will be deleted, and it has to be confirmed. Nothing to announce
+ * when the vault already protects it all (another bookmark on a protected
+ * site) and nothing is there to delete.
+ *
+ * Adding the current tab on a site an entry already protects offers to move
+ * that entry to this address instead (reading progress), and editing a
+ * whole-site entry offers the current tab's address when it is on that site.
  */
 export function EntryForm({
   entries,
   editing,
   prefill,
+  currentUrl,
   skipNotice,
   onSave,
   onDelete,
@@ -50,20 +61,23 @@ export function EntryForm({
   entries: VaultEntry[]
   editing?: VaultEntry
   prefill?: EntryInput
+  /** The current tab's address, when it is a web page. */
+  currentUrl?: string
   /** The user ticked "don't show again" on the save notice earlier. */
   skipNotice: boolean
-  /** `skipNoticeFromNow`: the user just ticked "don't show again". */
-  onSave: (entry: VaultEntry, isNew: boolean, skipNoticeFromNow: boolean) => Promise<void>
+  /**
+   * `before`: the entry as it was when this saves over one (an edit, or
+   * moving an entry to the current tab); undefined for a new entry.
+   * `skipNoticeFromNow`: the user just ticked "don't show again".
+   */
+  onSave: (entry: VaultEntry, before: VaultEntry | undefined, skipNoticeFromNow: boolean) => Promise<void>
   onDelete: (entry: VaultEntry) => Promise<void>
   onCancel: () => void
 }) {
   const initial = editing ?? prefill
   const [url, setUrl] = useState(initial?.url ?? '')
   const [title, setTitle] = useState(editing && isUntitled(editing) ? '' : (initial?.title ?? ''))
-  const [matchMode, setMatchMode] = useState<MatchMode>(initial?.matchMode ?? 'site')
-  const [extraHosts, setExtraHosts] = useState((initial?.extraHosts ?? []).join('\n'))
-  const [extraOpen, setExtraOpen] = useState(false)
-  const [extraError, setExtraError] = useState<string | null>(null)
+  const [kind, setKind] = useState<Kind>(editing?.rule ? 'rule' : (initial?.matchMode ?? 'site'))
   const [error, setError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -72,11 +86,31 @@ export function EntryForm({
   const [dontShowAgain, setDontShowAgain] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
 
-  async function save(entry: VaultEntry, skipNoticeFromNow: boolean) {
+  // Adding the current tab: whole-site bookmarks that already cover it, which
+  // could move here instead. Not one already at this address (that's a
+  // duplicate, reported on save).
+  const prefillUrl = !editing ? prefill?.url : undefined
+  const target = prefillUrl ? normalizeExactUrl(prefillUrl) : null
+  const movable = prefillUrl
+    ? entries.filter(
+        (e) => !e.rule && e.matchMode === 'site' && entryCoversUrl(e, prefillUrl) && normalizeExactUrl(e.url) !== target
+      )
+    : []
+  // Editing a whole-site bookmark while its site is open in the current tab.
+  const offerCurrent =
+    editing && !editing.rule && editing.matchMode === 'site' && currentUrl && entryCoversUrl(editing, currentUrl) &&
+    normalizeExactUrl(currentUrl) !== normalizeExactUrl(url)
+      ? currentUrl
+      : undefined
+  // Deleting the last entry that covers its scope ends that protection: say so,
+  // and offer to keep a whole-site bookmark as a rule instead.
+  const lastProtector = editing !== undefined && !coveredByOtherEntries(entries, editing.id)
+
+  async function save(entry: VaultEntry, skipNoticeFromNow: boolean, before: VaultEntry | undefined = editing) {
     setBusy(true)
     setSaveFailed(false)
     try {
-      await onSave(entry, !editing, skipNoticeFromNow)
+      await onSave(entry, before, skipNoticeFromNow)
     } catch (e) {
       // Nothing was protected: say so instead of leaving the form as it was.
       console.error(e)
@@ -87,14 +121,24 @@ export function EntryForm({
     }
   }
 
+  /** Moves an existing entry to the current tab's address, keeping its title. */
+  async function moveHere(entry: VaultEntry) {
+    if (!prefillUrl) return
+    const moved = editEntry(entry, {url: prefillUrl, title: entry.title})
+    const duplicate = findDuplicate(entries, moved, entry.id)
+    if (duplicate) return setError(t(duplicate.paused ? 'errDuplicatePaused' : 'errDuplicate', entryTitle(duplicate)))
+    await save(moved, false, entry)
+  }
+
+  async function keepAsRule() {
+    if (!editing) return
+    await save(editEntry(editing, {url: editing.url, title: editing.title, rule: true}), false)
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault()
-    const extra = parseExtraHosts(extraHosts)
-    if (extra.invalid.length > 0) {
-      setExtraOpen(true)
-      return setExtraError(t('errExtraHost', extra.invalid.join(' ')))
-    }
-    const input: EntryInput = {url, title, matchMode, extraHosts: extra.hosts}
+    const input: EntryInput =
+      kind === 'rule' ? {url, title, matchMode: 'site', rule: true} : {url, title, matchMode: kind, rule: false}
     let entry: VaultEntry
     try {
       entry = editing ? editEntry(editing, input) : createEntry(input, Date.now())
@@ -107,7 +151,10 @@ export function EntryForm({
     // A paused entry deletes nothing when saved (see `onSave`), so there is
     // nothing to announce. As the vault has it now, not as it was when the
     // form opened: a pause or resume may have landed since.
-    const paused = editing !== undefined && entries.find((e) => e.id === editing.id)?.paused === true
+    // A new entry on a paused site is saved paused, so it deletes nothing either.
+    const paused = editing
+      ? entries.find((e) => e.id === editing.id)?.paused === true
+      : joinsPausedGroup(entries, entry.url)
     if (skipNotice || paused) return save(entry, false)
     setBusy(true)
     let history: number
@@ -122,10 +169,10 @@ export function EntryForm({
     } finally {
       setBusy(false)
     }
-    // A new site / URL / extra host always gets the notice (it also explains
-    // that future visits are cleaned). Editing only the title asks only when
-    // something is there to delete, e.g. a bookmark added since.
-    if (!widensScope(editing, entry) && history === 0 && bookmarks === 0) return save(entry, false)
+    // Something newly protected always gets the notice (it also explains that
+    // future visits are cleaned). Otherwise it asks only when something is
+    // there to delete, e.g. a bookmark added since.
+    if (!protectsNew(entries, entry, editing) && history === 0 && bookmarks === 0) return save(entry, false)
     setDontShowAgain(false)
     setPending({entry, history, bookmarks, prefs})
   }
@@ -135,7 +182,25 @@ export function EntryForm({
       <Header title={editing ? t('entryEditTitle') : t('entryAddTitle')} onBack={onCancel} />
       <form className="flex flex-col" onSubmit={submit}>
         {/* Locked while the notice is up, so the confirmed entry is what was shown. */}
-        <fieldset disabled={!!pending} className="flex min-w-0 flex-col gap-4 p-4">
+        <fieldset disabled={!!pending || busy} className="flex min-w-0 flex-col gap-4 p-4">
+          {movable.length > 0 && (
+            <section aria-labelledby="move-here-title" className="bg-accent text-accent-foreground grid grid-cols-1 gap-2 rounded-[10px] p-3">
+              <p id="move-here-title" className="text-xs leading-relaxed">
+                {t('moveHereHint')}
+              </p>
+              {movable.map((entry) => (
+                <Button
+                  key={entry.id}
+                  type="button"
+                  variant="outline"
+                  className={cn(buttonClass, outlineButtonClass, 'h-auto min-h-10 justify-start py-2 text-left whitespace-normal')}
+                  onClick={() => void moveHere(entry)}
+                >
+                  {t('moveHere', entryTitle(entry))}
+                </Button>
+              ))}
+            </section>
+          )}
           <Field label={t('fieldUrl')} htmlFor="url" error={error}>
             <Input
               id="url"
@@ -150,6 +215,19 @@ export function EntryForm({
               }}
               placeholder="example.com"
             />
+            {offerCurrent && (
+              <Button
+                type="button"
+                variant="outline"
+                className={cn(buttonClass, outlineButtonClass, 'justify-self-start')}
+                onClick={() => {
+                  setUrl(offerCurrent)
+                  setError(null)
+                }}
+              >
+                {t('useCurrentUrl')}
+              </Button>
+            )}
           </Field>
           <Field label={t('fieldTitle')} htmlFor="title">
             <Input
@@ -163,58 +241,33 @@ export function EntryForm({
           </Field>
           <Field label={t('fieldMatchMode')}>
             <ChoiceCards
-              value={matchMode}
-              onChange={setMatchMode}
+              value={kind}
+              onChange={setKind}
               options={[
                 {value: 'site', label: t('matchSite')},
-                {value: 'exact', label: t('matchExact')}
+                {value: 'exact', label: t('matchExact'), hint: t('matchExactHint')},
+                {value: 'rule', label: t('matchRule'), hint: t('matchRuleHint')}
               ]}
             />
             <HelpLink topic="matchMode" label="faqMatchLink" />
           </Field>
-          <div className="panel grid grid-cols-1">
-            <button
-              type="button"
-              className="focus-visible:ring-ring/50 flex min-h-11 items-center justify-between rounded-xl px-3 text-left text-[13px] font-medium outline-none focus-visible:ring-2"
-              aria-expanded={extraOpen}
-              aria-controls="extra-hosts"
-              onClick={() => setExtraOpen((open) => !open)}
-            >
-              {t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
-              {extraOpen ? (
-                <ChevronUp className="text-muted-foreground size-4" aria-hidden />
-              ) : (
-                <ChevronDown className="text-muted-foreground size-4" aria-hidden />
-              )}
-            </button>
-            {extraOpen && (
-              <div className="grid grid-cols-1 gap-2 px-3 pb-3">
-                <Textarea
-                  id="extra-hosts"
-                  aria-label={t('fieldExtraHosts', String(parseExtraHosts(extraHosts).hosts.length))}
-                  rows={3}
-                  spellCheck={false}
-                  className="bg-background dark:bg-background rounded-lg px-3 font-mono text-xs leading-relaxed md:text-xs"
-                  placeholder={'video.example.net\npay.example.org'}
-                  aria-invalid={extraError ? true : undefined}
-                  value={extraHosts}
-                  onChange={(e) => {
-                    setExtraHosts(e.target.value)
-                    setExtraError(null)
-                  }}
-                />
-                {extraError ? (
-                  <p className="text-destructive text-xs">{extraError}</p>
-                ) : (
-                  <p className="text-muted-foreground text-xs leading-relaxed">{t('fieldExtraHostsHint')}</p>
-                )}
-              </div>
-            )}
-          </div>
-          <div className="-mt-2">
-            <HelpLink topic="extraHosts" label="faqExtraLink" />
-          </div>
         </fieldset>
+        {confirmingDelete && editing && lastProtector && (
+          <section role="alert" className="bg-accent text-accent-foreground mx-4 mb-3 grid grid-cols-1 gap-2 rounded-[10px] p-3">
+            <p className="text-xs leading-relaxed">{t('deleteLastWarning')}</p>
+            {!editing.rule && editing.matchMode === 'site' && (
+              <Button
+                type="button"
+                variant="outline"
+                className={cn(buttonClass, outlineButtonClass, 'justify-self-start')}
+                disabled={busy}
+                onClick={() => void keepAsRule()}
+              >
+                {t('keepAsRule')}
+              </Button>
+            )}
+          </section>
+        )}
         {saveFailed && (
           <p role="alert" className="text-destructive px-4 pb-3 text-xs">
             {t('errSaveFailed')}
@@ -271,12 +324,7 @@ export function EntryForm({
             </h2>
             <p className="text-subtle-foreground text-[13px] leading-relaxed">
               {/* No domains here: some are revealing on their own. */}
-              {pending.entry.extraHosts.length > 0
-                ? t(
-                    pending.entry.matchMode === 'site' ? 'saveNoticeSiteExtra' : 'saveNoticeExactExtra',
-                    String(pending.entry.extraHosts.length)
-                  )
-                : t(pending.entry.matchMode === 'site' ? 'saveNoticeSite' : 'saveNoticeExact')}
+              {t(pending.entry.matchMode === 'site' ? 'saveNoticeSite' : 'saveNoticeExact')}
             </p>
             <ul className="grid grid-cols-2 gap-2">
               <li className="bg-muted rounded-xl p-3 text-[12.5px] leading-snug">{t('saveNoticeHistory', String(pending.history))}</li>
@@ -288,7 +336,7 @@ export function EntryForm({
               {t('saveNoticeAutoClean')}
             </p>
             {/* So the first covered page isn't a surprise: only for pages not protected before, and only when the cover is on. */}
-            {pending.prefs.cover && widensScope(editing, pending.entry) && (
+            {pending.prefs.cover && protectsNew(entries, pending.entry, editing) && (
               <p className="text-foreground flex items-start gap-2 text-[13px] leading-snug font-semibold">
                 <EyeOff className="mt-0.5 size-3.5 shrink-0" strokeWidth={2.5} aria-hidden />
                 {t(pending.prefs.mute ? 'saveNoticeCoverMute' : 'saveNoticeCover')}

@@ -3,8 +3,8 @@
  * vault is locked.
  *
  * It stores SHA-256(salt ‖ kind ‖ value) for every protected host (`site`:
- * the host of each `site` entry and every entry's extra hosts)
- * and every protected exact URL (`exact`), with a random per-device salt.
+ * the host of each `site` entry, rule entries included) and every protected
+ * exact URL (`exact`), with a random per-device salt.
  *
  * Honest limits: this only keeps the list from being readable at a glance by
  * someone browsing extension storage. Anyone who can read the table and the

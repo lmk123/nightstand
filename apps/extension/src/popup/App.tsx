@@ -3,18 +3,19 @@ import {
   activeEntries,
   changePassphrase,
   entrySiteHosts,
+  groupOf,
   hostOf,
-  overlappingActiveEntries,
+  joinsPausedGroup,
+  protectsNew,
   recordOpen,
   removeEntry,
   addEntry,
   replaceEntry,
-  resumeWidensScope,
   rotateRecoveryCode,
+  sameSiteIcon,
   setEntryIcons,
-  setEntryPaused,
+  setGroupPaused,
   updateSettings,
-  widensScope,
   type DecoyConfig,
   type EntryInput,
   type StoredVault,
@@ -23,7 +24,7 @@ import {
 } from '@nightstand/core'
 import {removeBookmarksFor} from '@/platform/bookmarks'
 import {findMissingIcons, withIcon} from '@/platform/favicon'
-import {listText, t} from '@/platform/i18n'
+import {t} from '@/platform/i18n'
 import {isPopupNotice, sendToBackground} from '@/platform/messages'
 import {loadLinks, loadShelf} from '@/platform/storage'
 import {getActiveTab, openUrl} from '@/platform/tabs'
@@ -31,7 +32,6 @@ import {SaveCheck} from './components/SaveCheck'
 import {SettingsLink, SettingsLinks} from './components/SettingsLink'
 import {useOpenHelp} from './help'
 import {commit, commitStored, openSession, syncIndex, type Session, type UnlockResult} from './session'
-import {entryTitle} from './title'
 import {Backup} from './views/Backup'
 import {BookmarkImport} from './views/BookmarkImport'
 import {Decoy} from './views/Decoy'
@@ -48,12 +48,10 @@ type View =
   | {name: 'onboarding'}
   | {name: 'locked'}
   | {name: 'decoySettings'}
-  /**
-   * `paused`: entries paused while the list showed (newest first) that other
-   * active entries still partly cover, for the overlap notice.
-   */
-  | {name: 'vault'; notice?: 'unsupportedTab' | 'saveCheck' | 'saveFailed'; paused?: string[]}
-  | {name: 'entry'; editing?: VaultEntry; prefill?: EntryInput}
+  /** `pausedSite`: a new entry joined a paused site, so it was saved paused. */
+  | {name: 'vault'; notice?: 'unsupportedTab' | 'saveCheck' | 'saveFailed' | 'pausedSite'}
+  /** `currentUrl`: the current tab's address, when it is a web page (see `EntryForm`). */
+  | {name: 'entry'; editing?: VaultEntry; prefill?: EntryInput; currentUrl?: string}
   | {name: 'settings'}
   | {name: 'resetPassphrase'}
   | {name: 'changePassphrase'}
@@ -68,7 +66,7 @@ interface Boot {
   links: DecoyConfig
 }
 
-/** Asks the background to delete existing history for these entries' sites / URLs / extra hosts. */
+/** Asks the background to delete existing history for these entries' sites / URLs. */
 function purgeFor(...entries: VaultEntry[]) {
   const hosts: string[] = []
   const urls: string[] = []
@@ -97,19 +95,6 @@ async function protect(entries: readonly VaultEntry[]) {
  */
 function wantsSaveCheck(protectsNew: boolean, data: VaultData): boolean {
   return protectsNew && data.settings.skipSaveCheck !== true
-}
-
-/**
- * The active entries that still cover part of the paused entries `ids`, once
- * each. A resumed entry (or one no longer in the vault) adds none.
- */
-function overlapping(data: VaultData, ids: readonly string[]): VaultEntry[] {
-  const found = new Map<string, VaultEntry>()
-  for (const id of ids) {
-    if (data.entries.find((e) => e.id === id)?.paused !== true) continue
-    for (const e of overlappingActiveEntries(data.entries, id)) found.set(e.id, e)
-  }
-  return [...found.values()]
 }
 
 export default function App() {
@@ -238,38 +223,37 @@ export default function App() {
   }
 
   /**
-   * Pausing only takes the entry out of the match table. Resuming protects it
-   * again like a save: the history and bookmarks gathered while it was paused
-   * are wiped (the button says so), after capturing an icon if it still has
-   * none, and the address-bar check follows if nothing else already covered it.
+   * Pauses or resumes the entry's whole site group: an entry alone would
+   * still be covered by the others on its site. A paused row resumes its
+   * group, an active one pauses it (a backup merge can leave a group partly
+   * paused). Pausing only takes the group out of the match table. Resuming protects it again like a save: the
+   * history and bookmarks gathered while it was paused are wiped (the button
+   * says so), after capturing icons for entries that still have none, and the
+   * address-bar check follows.
    */
   async function togglePause(entry: VaultEntry) {
-    const resuming = entry.paused === true
-    let saved: Session | null
-    if (resuming) {
-      const withCached = await withIcon(entry)
-      saved = await update((data) =>
-        setEntryPaused(withCached.icon ? setEntryIcons(data, new Map([[entry.id, withCached.icon]])) : data, entry.id, false)
-      )
-      if (!saved) return
-      await protect([withCached])
-    } else {
-      saved = await update((data) => setEntryPaused(data, entry.id, true))
-      if (!saved) return
+    const current = sessionRef.current
+    if (!current) return
+    const resuming = current.data.entries.find((e) => e.id === entry.id)?.paused === true
+    if (!resuming) {
+      await update((data) => setGroupPaused(data, entry.id, true))
+      return
     }
-    const {data} = saved
+    const group = await Promise.all(groupOf(current.data.entries, entry.id).map(withIcon))
+    const icons = new Map(group.flatMap((e) => (e.icon ? [[e.id, e.icon] as const] : [])))
+    const saved = await update((data) => setGroupPaused(setEntryIcons(data, icons), entry.id, false))
+    if (!saved) return
+    await protect(group)
     // Only if the list is still showing: don't pull the user out of another view.
-    setView((current) => {
-      if (current.name !== 'vault') return current
-      // Other entries still covering part of a paused one keep covering and
-      // cleaning that part: the notice says which, as the pause button
-      // promises otherwise. Each pause's notice lasts while it still holds.
-      const ids = resuming ? (current.paused ?? []) : [entry.id, ...(current.paused ?? []).filter((id) => id !== entry.id)]
-      const paused = ids.filter((id) => overlapping(data, [id]).length > 0)
-      // A pending address-bar check stays until dismissed.
-      const check = current.notice === 'saveCheck' || (resuming && wantsSaveCheck(resumeWidensScope(data.entries, entry.id), data))
-      return check ? {name: 'vault', notice: 'saveCheck', paused} : {name: 'vault', paused}
-    })
+    setView((view) =>
+      view.name === 'vault' && wantsSaveCheck(true, saved.data) ? {name: 'vault', notice: 'saveCheck'} : view
+    )
+  }
+
+  /** The current tab's address, when it is a web page. */
+  async function currentWebUrl(): Promise<string | undefined> {
+    const tab = await getActiveTab().catch(() => null)
+    return tab && hostOf(tab.url) ? tab.url : undefined
   }
 
   async function addCurrentTab() {
@@ -278,7 +262,7 @@ export default function App() {
       setView({name: 'vault', notice: 'unsupportedTab'})
       return
     }
-    setView({name: 'entry', prefill: {url: tab.url, title: tab.title}})
+    setView({name: 'entry', prefill: {url: tab.url, title: tab.title}, currentUrl: tab.url})
   }
 
   if (view.name === 'loading' || !boot) return null
@@ -319,11 +303,12 @@ export default function App() {
 
   switch (view.name) {
     case 'vault': {
-      // As the vault stands now, so renamed or resumed entries show as they are.
-      const overlapTitles = overlapping(session.data, view.paused ?? []).map(entryTitle)
       return (
         <VaultList
           entries={session.data.entries}
+          listView={session.data.settings.listView ?? 'flat'}
+          showRules={session.data.settings.showRules === true}
+          onChangeView={(patch) => update((data) => updateSettings(data, patch)).then(() => undefined, console.error)}
           notice={
             view.notice === 'unsupportedTab' ? (
               <p role="status" className="bg-accent text-accent-foreground mx-3 mb-2 rounded-[10px] p-3 text-xs">
@@ -337,20 +322,25 @@ export default function App() {
               <SaveCheck
                 onDismiss={async (skipFromNow) => {
                   if (skipFromNow) await update((data) => updateSettings(data, {skipSaveCheck: true}))
-                  // An overlap notice that still holds shows again.
-                  setView((current) => (current.name === 'vault' ? {name: 'vault', paused: current.paused} : current))
+                  setView((current) => (current.name === 'vault' ? {name: 'vault'} : current))
                 }}
               />
-            ) : overlapTitles.length > 0 ? (
+            ) : view.notice === 'pausedSite' ? (
               <p role="status" className="bg-accent text-accent-foreground mx-3 mb-2 rounded-[10px] p-3 text-xs">
-                {t('pauseOverlap', listText(overlapTitles))}
+                {t('savedOnPausedSite')}
               </p>
             ) : undefined
           }
           skipCoverNotice={session.data.settings.skipCoverNotice === true}
           onSkipCoverNotice={(skip) => update((data) => updateSettings(data, {skipCoverNotice: skip})).then(() => undefined, console.error)}
           onOpen={openEntry}
-          onEdit={(entry) => setView({name: 'entry', editing: entry})}
+          onEdit={(entry) => {
+            setView({name: 'entry', editing: entry})
+            // Filled in once known, for the form's "use the current URL".
+            void currentWebUrl().then((currentUrl) =>
+              setView((v) => (v.name === 'entry' && v.editing?.id === entry.id ? {...v, currentUrl} : v))
+            )
+          }}
           onTogglePause={(entry) =>
             void togglePause(entry).catch((error) => {
               console.error(error)
@@ -371,11 +361,23 @@ export default function App() {
           entries={session.data.entries}
           editing={view.editing}
           prefill={view.prefill}
+          currentUrl={view.currentUrl}
           skipNotice={session.data.settings.skipSaveNotice === true}
           onCancel={() => setView({name: 'vault'})}
-          onSave={async (saved, isNew, skipNoticeFromNow) => {
-            // Before the purge below: Chrome drops a site's cached icon with its history.
-            const entry = await withIcon(saved)
+          onSave={async (saved, before, skipNoticeFromNow) => {
+            const isNew = before === undefined
+            const vaultBefore = (sessionRef.current ?? session).data.entries
+            // A new entry on a paused site joins it paused (the site stays paused as a whole).
+            const joinsPaused = isNew && joinsPausedGroup(vaultBefore, saved.url)
+            // Before the purge below: Chrome drops a site's cached icon with its
+            // history. Another entry on the same site may have one already, and
+            // on a protected site there is no cached one left to capture.
+            let entry = saved
+            if (!entry.icon) {
+              const icon = sameSiteIcon(vaultBefore, entry.url)
+              entry = icon ? {...entry, icon} : await withIcon(entry)
+            }
+            if (joinsPaused) entry = {...entry, paused: true}
             const savedSession = await update((data) => {
               const next = isNew ? addEntry(data, entry) : replaceEntry(data, entry)
               return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
@@ -383,11 +385,11 @@ export default function App() {
             if (!savedSession) return
             // As saved: `replaceEntry` keeps a pause or resume that landed while the form was open.
             const stored = savedSession.data.entries.find((e) => e.id === entry.id) ?? entry
-            // An edited paused entry stays paused and protects nothing yet:
-            // resuming it cleans and asks for the check instead.
-            if (stored.paused) return setView({name: 'vault'})
+            // A paused entry protects nothing yet: resuming its site cleans and
+            // asks for the check instead.
+            if (stored.paused) return setView(joinsPaused ? {name: 'vault', notice: 'pausedSite'} : {name: 'vault'})
             await protect([stored])
-            setView(wantsSaveCheck(widensScope(view.editing, stored), savedSession.data) ? {name: 'vault', notice: 'saveCheck'} : {name: 'vault'})
+            setView(wantsSaveCheck(protectsNew(vaultBefore, stored, before), savedSession.data) ? {name: 'vault', notice: 'saveCheck'} : {name: 'vault'})
           }}
           onDelete={async (entry) => {
             await update((data) => removeEntry(data, entry.id))
@@ -459,7 +461,8 @@ export default function App() {
             // Built from this screen's data; nothing else changes the vault meanwhile.
             await update(() => next)
             // Bookmarks are left alone: the screen has its own "delete originals" choice.
-            purgeFor(...added)
+            // Entries added to a paused site protect nothing yet.
+            purgeFor(...activeEntries(added))
           }}
         />
       )
