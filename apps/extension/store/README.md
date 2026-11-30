@@ -33,17 +33,17 @@ pnpm run store
 
 **Single purpose**
 
-> Nightstand keeps the sites a user chooses out of the browser's address bar suggestions, history page and bookmarks. The user saves those sites in an encrypted list; Nightstand deletes their browsing history after every visit and deletes bookmarks that point to them; optionally (off by default), when one of them is opened, its page is covered and its tab muted until the user clicks to show it, so it can't be seen or heard by accident. While locked, its popup shows a plain "Quick Links" launcher; the passphrase typed into its filter box unlocks the list.
+> Nightstand keeps the sites a user chooses out of the browser's address bar suggestions, history page and bookmarks. The user saves those sites in an encrypted list; Nightstand deletes their browsing history after every visit and deletes bookmarks that point to them, keeping that history and those bookmarks inside the encrypted list instead; optionally (off by default), when one of them is opened, its page is covered and its tab muted until the user clicks to show it, so it can't be seen or heard by accident. While locked, its popup shows a plain "Quick Links" launcher; the passphrase typed into its filter box unlocks the list.
 
 **Permission justifications**
 
 | 权限 | Justification |
 |---|---|
-| `storage` | Stores the encrypted list of saved sites, a salted-hash match table used to recognise those sites while the list is locked, and the Quick Links and settings. Local storage only; nothing is synced or sent anywhere. |
-| `history` | The core function: deletes the browsing history of the sites the user saved — right after each visit, when a site is added, at browser start-up and in a periodic scan — and counts the pages that will be deleted before a site is saved. |
-| `tabs` | Reads the active tab's URL and title when the user clicks "Add current page"; lets the quick-close shortcut find and close the tabs of saved sites; and mutes the tabs of saved sites until the user chooses to show them. |
+| `storage` | Stores the encrypted list (protected sites, bookmarks and the history of protected sites), a salted-hash match table used to recognise those sites while the list is locked, visits made while locked (encrypted with a public key until the next unlock), and the Quick Links and settings. Local storage only; nothing is synced or sent anywhere. |
+| `history` | The core function: deletes the browsing history of the sites the user saved — right after each visit, when a site is added, at browser start-up and in a periodic scan. When a site is added, its recent history is first copied into the user's encrypted list (and the pages that will be deleted are counted). |
+| `tabs` | Reads the active tab's URL and title when the user clicks "Add current page"; reads the URL and title of tabs on saved sites to keep the user's own (encrypted) history of them, since the browser's history of them is deleted; lets the quick-close shortcut find and close the tabs of saved sites; and mutes the tabs of saved sites until the user chooses to show them. |
 | `alarms` | Schedules the periodic scan (every 15 minutes) that deletes history of saved sites a visit-time clean-up may have missed. |
-| `bookmarks` | When a site is saved, counts and deletes the bookmarks that point to it, since they would keep it in address bar suggestions; also lets the user import sites from their bookmarks. |
+| `bookmarks` | When a site is saved, moves the bookmarks that point to it into the encrypted list and deletes them from the browser, since they would keep it in address bar suggestions; also lets the user import sites from their bookmarks. |
 | `favicon` | Shows each site's icon in the popup, read from the browser's local icon cache. No icon is ever fetched from the network. |
 | `scripting` | Registers the page-covering content script only while the user has covering ("Enhanced mode") turned on, and unregisters it when they turn it off, so that its host permission can be optional instead of granted at install. On turning it on (and after an extension update while it is on), also injects that same script into the tabs already open, and into a page from the user's list that the browser restores from its back/forward cache, so pages from the user's list that are already open are covered too. |
 
@@ -56,7 +56,7 @@ pnpm run store
 
 商店政策要求：数据即使只在本机处理、从不上传，也要申报。勾选：
 
-- **Web history** —— 保存的网站列表（加密，存在本地），以及为了删除记录而在本机读取浏览记录。
+- **Web history** —— 保存的网站列表和这些网站的访问历史（加密，存在本地），以及为了删除和迁移记录而在本机读取浏览记录。
 
 其余类别都不勾。三条声明全部勾选：
 
