@@ -62,6 +62,14 @@ export interface VaultData {
    * unlock; a malformed one is dropped the same way.
    */
   trayKey?: TrayKey
+  /**
+   * The ids (`trayItemId`) of the tray records the last unlock merged. The
+   * popup then asks the background to drop them; while that hasn't landed
+   * they are still in the tray, and this keeps the next unlock from merging
+   * them again (which would bring back history deleted since). Absent once
+   * the tray no longer holds any.
+   */
+  trayMerged?: string[]
 }
 
 export const VAULT_DATA_VERSION = 5
@@ -156,6 +164,32 @@ export function setBookmarkIcons(data: VaultData, icons: ReadonlyMap<string, str
 /** Merges visits into the history and prunes it (see `mergeVisits`, `pruneHistory`). */
 export function addVisits(data: VaultData, visits: readonly Visit[], now: number): VaultData {
   return {...data, history: pruneHistory(mergeVisits(data.history, visits), now)}
+}
+
+/** An opened tray record (see `crypto/tray.ts`) and its `trayItemId`. */
+export interface TrayVisit {
+  id: string
+  visit: Visit
+}
+
+/**
+ * Merges the records opened from the tray into the history (see `addVisits`)
+ * and remembers their ids in `trayMerged`, leaving out the ones an earlier
+ * unlock already merged. `records` is every record in the tray that opened.
+ * Null when nothing changes.
+ */
+export function mergeTrayRecords(data: VaultData, records: readonly TrayVisit[], now: number): VaultData | null {
+  const merged = new Set(data.trayMerged ?? [])
+  const fresh = records.filter((r) => !merged.has(r.id))
+  if (fresh.length > 0) {
+    return {...addVisits(data, fresh.map((r) => r.visit), now), trayMerged: records.map((r) => r.id)}
+  }
+  if (records.length === 0 && data.trayMerged !== undefined) {
+    const next = {...data}
+    delete next.trayMerged
+    return next
+  }
+  return null
 }
 
 export function removeHistoryItem(data: VaultData, url: string): VaultData {
@@ -372,6 +406,8 @@ export function migrateVaultData(raw: unknown): VaultData {
       settings: {}
     }
     if (isTrayKey(raw.trayKey)) data.trayKey = {x: raw.trayKey.x, y: raw.trayKey.y, d: raw.trayKey.d}
+    // Malformed: dropped. At worst the next unlock merges a record twice.
+    if (isStringArray(raw.trayMerged)) data.trayMerged = [...raw.trayMerged]
   } else {
     data = {version: VAULT_DATA_VERSION, ...splitEntries(legacyEntries(raw)), history: [], settings: {}}
   }

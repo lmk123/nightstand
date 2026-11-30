@@ -74,10 +74,16 @@ describe('normalizeRules', () => {
     // An active rule under a paused one still protects on its own.
     expect(normalizeRules([site('example.com', true), exact('https://example.com/x'), site('blog.example.com', true)]).map(ruleKey)).toEqual([
       'site:example.com',
-      'exact:example.com/x'
+      'exact:example.com/x',
+      'site:blog.example.com'
     ])
-    // Paused under paused is redundant: resuming the parent covers it.
-    expect(normalizeRules([site('example.com', true), site('blog.example.com', true)]).map(ruleKey)).toEqual(['site:example.com'])
+    // Paused under paused stays: resuming it must not mean resuming the parent.
+    expect(normalizeRules([site('example.com', true), site('blog.example.com', true)]).map(ruleKey)).toEqual([
+      'site:example.com',
+      'site:blog.example.com'
+    ])
+    // Paused under an active one is redundant.
+    expect(normalizeRules([site('example.com'), exact('https://example.com/x', true)]).map(ruleKey)).toEqual(['site:example.com'])
   })
 })
 
@@ -100,15 +106,21 @@ describe('coverage and conflicts', () => {
     const after = [site('example.com'), site('example.org'), exact('https://example.org/x'), site('example.net', true)]
     expect(newlyProtectedRules(before, after).map(ruleKey)).toEqual(['site:example.com'])
   })
-  it('setRulesPausedFor pauses (or resumes) every rule covering the address', () => {
+  it('setRulesPausedFor pauses every rule covering the address and resumes only the narrowest', () => {
     const start = [site('example.com', true), exact('https://example.com/a'), site('example.org')]
     const paused = setRulesPausedFor(start, 'https://example.com/a', true)
     expect(coverageOf(paused, 'https://example.com/a')).toBe('paused')
     expect(coverageOf(paused, 'https://example.org/')).toBe('active')
     const resumed = setRulesPausedFor(paused, 'https://example.com/a', false)
-    // Resuming the site made the exact rule redundant.
-    expect(resumed.map(ruleKey)).toEqual(['site:example.com', 'site:example.org'])
-    expect(coverageOf(resumed, 'https://example.com/zzz')).toBe('active')
+    // Back where it started: the exact rule again, not the whole site.
+    expect(resumed).toEqual(start)
+    expect(coverageOf(resumed, 'https://example.com/zzz')).toBe('paused')
+    // Resuming from another page of the site resumes the site, which makes the exact rule redundant.
+    const site2 = setRulesPausedFor(paused, 'https://example.com/zzz', false)
+    expect(site2.map(ruleKey)).toEqual(['site:example.com', 'site:example.org'])
+    // Among site rules the deepest host wins.
+    const nested = [site('example.com', true), site('blog.example.com', true)]
+    expect(setRulesPausedFor(nested, 'https://blog.example.com/p', false)).toEqual([site('example.com', true), site('blog.example.com')])
   })
 })
 

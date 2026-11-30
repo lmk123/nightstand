@@ -6,6 +6,7 @@ import {
   isTrayKey,
   makeStamp,
   openTrayItem,
+  openTrayItems,
   PAD_BLOCK,
   parseStamp,
   parseTray,
@@ -32,6 +33,20 @@ describe('tray', () => {
     expect(JSON.stringify(item)).not.toMatch(/example|novel|十二/)
     expect(await openTrayItem(key, item)).toEqual(RECORD)
     expect(trayItemId(item)).toBe(item.iv)
+  })
+
+  it('openTrayItems opens a batch in order, with null for what does not open', async () => {
+    const key = await generateTrayKey()
+    const other = await generateTrayKey()
+    const second = {...RECORD, url: 'https://example.com/2', at: RECORD.at + 1}
+    const items = [
+      await sealTrayRecord(trayPublicKey(key), RECORD),
+      await sealTrayRecord(trayPublicKey(other), RECORD),
+      await sealTrayRecord(trayPublicKey(key), second)
+    ]
+    expect(await openTrayItems(key, items)).toEqual([RECORD, null, second])
+    expect(await openTrayItems(key, [])).toEqual([])
+    expect(await openTrayItems({...key, d: 'AAAA'}, items)).toEqual([null, null, null])
   })
 
   it('every record has its own ephemeral key and IV', async () => {

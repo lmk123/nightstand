@@ -1,11 +1,11 @@
 import {
-  addVisits,
   buildMatchTable,
   generateTrayKey,
   looksLikeRecoveryCode,
   makeStamp,
+  mergeTrayRecords,
   newMatchSalt,
-  openTrayItem,
+  openTrayItems,
   openVault,
   pruneHistory,
   sameMatchTable,
@@ -17,8 +17,8 @@ import {
   unlockWithRecoveryCode,
   type MatchTable,
   type StoredVault,
-  type VaultData,
-  type Visit
+  type TrayVisit,
+  type VaultData
 } from '@nightstand/core'
 import {findMissingIcons} from '@/platform/favicon'
 import {sendToBackground} from '@/platform/messages'
@@ -84,7 +84,8 @@ export async function syncIndex(session: Session): Promise<Session> {
  * no edit can race it):
  * - a tray key for a vault that has none yet (one from an older build);
  * - the visits the background sealed into the tray while locked, merged into
- *   the history (which is pruned too); the background then drops them;
+ *   the history (which is pruned too); the background then drops them, and
+ *   until it has, `trayMerged` keeps them from being merged again;
  * - icons for bookmarks saved without one, cached by a visit since.
  * Then the stored public key (`stamp`) is made to match the vault's, and the
  * match table is synced (see `syncIndex`).
@@ -96,11 +97,15 @@ export async function catchUpOnUnlock(session: Session): Promise<Session> {
   data = {...data, trayKey}
 
   const tray = await loadTray()
-  const records = await Promise.all(tray.map((item) => openTrayItem(trayKey, item)))
-  const visits = records.flatMap((r): Visit[] => (r ? [{url: r.url, title: r.title, at: r.at}] : []))
+  const records = await openTrayItems(trayKey, tray)
+  const opened = tray.flatMap((item, i): TrayVisit[] => {
+    const r = records[i]
+    return r ? [{id: trayItemId(item), visit: {url: r.url, title: r.title, at: r.at}}] : []
+  })
   const now = Date.now()
-  if (visits.length > 0) {
-    data = addVisits(data, visits, now)
+  const merged = mergeTrayRecords(data, opened, now)
+  if (merged) {
+    data = merged
     changed = true
   } else {
     // Nothing new, but items may have aged out since the last unlock.

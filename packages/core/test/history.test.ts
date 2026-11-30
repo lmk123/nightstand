@@ -37,6 +37,18 @@ describe('mergeVisits', () => {
     expect(history[0]).toMatchObject({title: 'Home', lastVisitedAt: NOW + 1, visitCount: 1})
   })
 
+  it("a second record of the same visit gives its title, without counting a visit", () => {
+    let history = mergeVisits([], [{url: 'https://example.com/', title: 'Old', at: NOW}])
+    // Recorded untitled (covered), then again with the title it has now.
+    const visit = [
+      {url: 'https://example.com/', title: '', at: NOW + 1},
+      {url: 'https://example.com/', title: 'New', at: NOW + 1}
+    ]
+    history = mergeVisits(history, visit)
+    expect(history[0]).toMatchObject({title: 'New', lastVisitedAt: NOW + 1, visitCount: 2})
+    expect(mergeVisits(history, visit)).toEqual(history)
+  })
+
   it('a browser count is taken as a maximum', () => {
     let history = mergeVisits([], [{url: 'https://example.com/', title: 'A', at: NOW, count: 3}])
     history = mergeVisits(history, [{url: 'https://example.com/', title: 'A', at: NOW + 1}])

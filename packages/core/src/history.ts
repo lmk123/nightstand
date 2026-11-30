@@ -34,11 +34,12 @@ export interface Visit {
 
 /**
  * Merges visits into the history, one item per address. Idempotent, so a
- * tray record merged twice (its removal didn't land) changes nothing: a
- * visit no newer than the item's last one only fills a missing title, and a
- * known count is taken as a maximum, not added. A newer visit moves the
- * address and title along, but an empty title never replaces a known one.
- * Sorted newest first.
+ * tray record merged twice changes nothing: a visit no newer than the item's
+ * last one only gives a title (when the item has none, or the visit is the
+ * item's last one: the recorder's second record of a visit that had no
+ * title yet), and a known count is taken as a maximum, not added. A newer
+ * visit moves the address and title along, but an empty title never
+ * replaces a known one. Sorted newest first.
  */
 export function mergeVisits(history: readonly HistoryItem[], visits: readonly Visit[]): HistoryItem[] {
   const byKey = new Map<string, HistoryItem>()
@@ -55,7 +56,7 @@ export function mergeVisits(history: readonly HistoryItem[], visits: readonly Vi
       item.lastVisitedAt = visit.at
       if (visit.title) item.title = visit.title
       if (visit.count === undefined) item.visitCount++
-    } else if (!item.title && visit.title) {
+    } else if (visit.title && (!item.title || visit.at === item.lastVisitedAt)) {
       item.title = visit.title
     }
     if (visit.count !== undefined) item.visitCount = Math.max(item.visitCount, visit.count)

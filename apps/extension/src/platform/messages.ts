@@ -9,7 +9,8 @@ export type BackgroundRequest =
   /**
    * The popup merged these tray records (by `trayItemId`) into the vault:
    * drop them. Only the background writes the tray, so this can't race its
-   * appends; a request that never arrives only means merging them again.
+   * appends. A request that never arrives leaves them in the tray; the
+   * vault's `trayMerged` keeps the next unlock from merging them again.
    */
   | {type: 'drained'; ids: string[]}
 

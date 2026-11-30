@@ -11,6 +11,7 @@ import {
   HISTORY_MAX_AGE_MS,
   isCoreError,
   isProtected,
+  mergeTrayRecords,
   migrateVaultData,
   recordOpen,
   removeBookmark,
@@ -109,9 +110,36 @@ describe('vault operations', () => {
   })
 })
 
+describe('mergeTrayRecords', () => {
+  const a = {id: 'a', visit: {url: 'https://example.com/a', title: 'A', at: NOW + 1}}
+  const b = {id: 'b', visit: {url: 'https://example.com/b', title: 'B', at: NOW + 2}}
+
+  it('merges new records and remembers every record in the tray as merged', () => {
+    const data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    expect(data.history.map((h) => h.title)).toEqual(['A'])
+    expect(data.trayMerged).toEqual(['a'])
+  })
+
+  it("does not merge again what the last unlock merged when the tray wasn't emptied", () => {
+    let data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    // Deleted by the user meanwhile: must not come back.
+    data = removeHistoryItem(data, a.visit.url)
+    expect(mergeTrayRecords(data, [a], NOW + 6)).toBeNull()
+    data = mergeTrayRecords(data, [a, b], NOW + 6)!
+    expect(data.history.map((h) => h.title)).toEqual(['B'])
+    expect(data.trayMerged).toEqual(['a', 'b'])
+  })
+
+  it('forgets the ids once the tray is empty, and changes nothing when there is nothing', () => {
+    const data = mergeTrayRecords(emptyVaultData(), [a], NOW + 5)!
+    expect(mergeTrayRecords(data, [], NOW + 6)).not.toHaveProperty('trayMerged')
+    expect(mergeTrayRecords(emptyVaultData(), [], NOW)).toBeNull()
+  })
+})
+
 describe('migrateVaultData', () => {
   it('round-trips a v5 payload and drops unknown settings', async () => {
-    const data = {...updateSettings(vault(), {skipSaveNotice: true}), trayKey: await generateTrayKey()}
+    const data = {...updateSettings(vault(), {skipSaveNotice: true}), trayKey: await generateTrayKey(), trayMerged: ['aaaa', 'bbbb']}
     data.rules = data.rules.map((r) => (r.mode === 'exact' ? {...r, paused: true} : r))
     expect(migrateVaultData(JSON.parse(JSON.stringify(data)))).toEqual(data)
     expect(migrateVaultData({...emptyVaultData(), settings: {extra: 1}}).settings).toEqual({})
@@ -122,10 +150,12 @@ describe('migrateVaultData', () => {
     const data = vault()
     const raw = JSON.parse(JSON.stringify(data))
     raw.trayKey = {x: 'AA', y: 'AA', d: 'AA'}
+    raw.trayMerged = ['ok', 3]
     raw.bookmarks[0].icon = 'https://example.com/favicon.ico'
     raw.rules[0].paused = 'yes'
     const out = migrateVaultData(raw)
     expect(out).not.toHaveProperty('trayKey')
+    expect(out).not.toHaveProperty('trayMerged')
     expect(out.bookmarks[0]).not.toHaveProperty('icon')
     expect(out.rules[0]).not.toHaveProperty('paused')
   })

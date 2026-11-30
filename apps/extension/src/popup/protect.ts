@@ -13,7 +13,7 @@ import {
 import {mapConcurrent} from '@/lib/concurrency'
 import {findBookmarksFor, removeBookmarks} from '@/platform/bookmarks'
 import {withIcon} from '@/platform/favicon'
-import {collectHistoryFor} from '@/platform/history'
+import {countHistoryFor, historyVisitsFor} from '@/platform/history'
 import {sendToBackground} from '@/platform/messages'
 
 /** Icons captured at the same time (each reads history and renders a few icons). */
@@ -40,7 +40,7 @@ export interface Protection {
  */
 export async function gatherProtection(rules: Rule[], moveBookmarks = true): Promise<Protection> {
   if (rules.length === 0) return {rules, visits: [], bookmarks: [], browserIds: []}
-  const [{visits}, nodes] = await Promise.all([collectHistoryFor(rules), moveBookmarks ? findBookmarksFor(rules) : []])
+  const [visits, nodes] = await Promise.all([historyVisitsFor(rules), moveBookmarks ? findBookmarksFor(rules) : []])
   const now = Date.now()
   const fresh: Bookmark[] = []
   for (const node of nodes) {
@@ -70,6 +70,6 @@ export async function finishProtection(protection: Protection): Promise<void> {
 
 /** For the save notice: how many history pages and browser bookmarks protecting `rules` moves out. */
 export async function protectionCounts(rules: Rule[]): Promise<{history: number; bookmarks: number}> {
-  const [{count}, nodes] = await Promise.all([collectHistoryFor(rules), findBookmarksFor(rules)])
-  return {history: count, bookmarks: nodes.length}
+  const [history, nodes] = await Promise.all([countHistoryFor(rules), findBookmarksFor(rules)])
+  return {history, bookmarks: nodes.length}
 }

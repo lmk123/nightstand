@@ -105,10 +105,11 @@ function withPaused<T extends Rule>(rule: T, paused: boolean): T {
 
 /**
  * Merges rules with the same key (paused only if every copy is; the earliest
- * `createdAt`), then drops every rule another one makes redundant: one whose
- * whole scope a different rule covers, when that rule is active or this one
- * is paused too. What is protected right now never changes, but the list has
- * no "whole site" plus "one of its pages" pairs. Order is kept.
+ * `createdAt`), then drops every rule an active one makes redundant (one
+ * whose whole scope a different, active rule covers). What is protected right
+ * now never changes, and the list has no active "whole site" plus "one of
+ * its pages" pairs. A rule under a paused one stays, paused or not: dropping
+ * it would turn resuming it into resuming the wider rule. Order is kept.
  */
 export function normalizeRules(rules: readonly Rule[]): Rule[] {
   const byKey = new Map<string, Rule>()
@@ -123,7 +124,7 @@ export function normalizeRules(rules: readonly Rule[]): Rule[] {
   }
   const merged = [...byKey.values()]
   return merged.filter(
-    (b) => !merged.some((a) => a !== b && ruleContains(a, b) && (!a.paused || b.paused === true))
+    (b) => !merged.some((a) => a !== b && !a.paused && ruleContains(a, b))
   )
 }
 
@@ -151,13 +152,24 @@ export function setRulesPaused(rules: readonly Rule[], keys: ReadonlySet<string>
   return normalizeRules(rules.map((r) => (keys.has(ruleKey(r)) ? withPaused(r, paused) : r)))
 }
 
+/** How narrow a rule's scope is: an exact URL, then site rules by host depth. */
+function specificity(rule: Rule): number {
+  return rule.mode === 'exact' ? Infinity : rule.host.split('.').length
+}
+
 /**
  * Pausing from a bookmark: every active rule covering `url` is paused, so
- * the address really shows normally; resuming resumes every paused one.
+ * the address really shows normally. Resuming resumes only the narrowest
+ * paused rule covering it, which protects the address again without
+ * widening anything: after pausing an exact rule under a paused site,
+ * resuming must not resume the whole site.
  */
 export function setRulesPausedFor(rules: readonly Rule[], url: string, paused: boolean): Rule[] {
-  const keys = new Set(rulesCovering(rules, url).filter((r) => (r.paused === true) !== paused).map(ruleKey))
-  return setRulesPaused(rules, keys, paused)
+  const candidates = rulesCovering(rules, url).filter((r) => (r.paused === true) !== paused)
+  const chosen = paused
+    ? candidates
+    : candidates.reduce<Rule[]>((best, r) => (best[0] && specificity(best[0]) >= specificity(r) ? best : [r]), [])
+  return setRulesPaused(rules, new Set(chosen.map(ruleKey)), paused)
 }
 
 /** What a rule shows in the list: its host, or its URL. */

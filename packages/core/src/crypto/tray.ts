@@ -135,14 +135,12 @@ export async function sealTrayRecord(publicKey: string, record: TrayRecord): Pro
   return {e: bytesToBase64(ephemeralRaw), iv: bytesToBase64(iv), ct: bytesToBase64(new Uint8Array(ct))}
 }
 
-/** Opens a record sealed for `key`. Null when it was sealed for another key, was tampered with, or is malformed. */
-export async function openTrayItem(key: TrayKey, item: TrayItem): Promise<TrayRecord | null> {
+async function openWith(privateKey: CryptoKey, recipient: Bytes, item: TrayItem): Promise<TrayRecord | null> {
   try {
-    const privateKey = await crypto.subtle.importKey('jwk', {kty: 'EC', crv: 'P-256', ...key}, CURVE, false, ['deriveBits'])
     const ephemeral = base64ToBytes(item.e)
     const ephemeralKey = await crypto.subtle.importKey('raw', ephemeral, CURVE, false, [])
     const shared = await crypto.subtle.deriveBits({name: 'ECDH', public: ephemeralKey}, privateKey, 256)
-    const aes = await recordKey(shared, ephemeral, rawPublic(key), 'decrypt')
+    const aes = await recordKey(shared, ephemeral, recipient, 'decrypt')
     const plaintext = await crypto.subtle.decrypt(
       {name: 'AES-GCM', iv: base64ToBytes(item.iv), additionalData: LABEL},
       aes,
@@ -154,6 +152,29 @@ export async function openTrayItem(key: TrayKey, item: TrayItem): Promise<TrayRe
   } catch {
     return null
   }
+}
+
+/**
+ * Opens records sealed for `key`, importing the key once for all of them
+ * (the tray can hold thousands). Each is null when it was sealed for another
+ * key, was tampered with, or is malformed. Order is kept.
+ */
+export async function openTrayItems(key: TrayKey, items: readonly TrayItem[]): Promise<(TrayRecord | null)[]> {
+  if (items.length === 0) return []
+  let privateKey: CryptoKey
+  try {
+    privateKey = await crypto.subtle.importKey('jwk', {kty: 'EC', crv: 'P-256', ...key}, CURVE, false, ['deriveBits'])
+  } catch {
+    return items.map(() => null)
+  }
+  const recipient = rawPublic(key)
+  return Promise.all(items.map((item) => openWith(privateKey, recipient, item)))
+}
+
+/** Opens one record sealed for `key` (see `openTrayItems`). */
+export async function openTrayItem(key: TrayKey, item: TrayItem): Promise<TrayRecord | null> {
+  const [record] = await openTrayItems(key, [item])
+  return record ?? null
 }
 
 function isTrayItem(value: unknown): value is TrayItem {
