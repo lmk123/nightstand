@@ -1,45 +1,75 @@
 import {useEffect, useMemo, useRef, useState} from 'react'
-import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal} from 'lucide-react'
-import {searchEntries, type VaultEntry} from '@nightstand/core'
+import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal, Star, Trash2, X} from 'lucide-react'
+import {coverageOf, findBookmark, hostOf, searchByText, type Bookmark, type HistoryItem, type VaultData} from '@nightstand/core'
 import {cn} from 'cn'
 import {Button} from '@/components/ui/button'
 import {t} from '@/platform/i18n'
 import {SiteAvatar} from '../components/Avatar'
+import {Segmented} from '../components/ChoiceCards'
 import {CoverNotice} from '../components/CoverNotice'
 import {CoverToggle} from '../components/CoverToggle'
 import {Header} from '../components/Header'
 import {buttonClass, outlineButtonClass} from '../components/styles'
+import {HelpLink} from '../help'
 import {usePageAccess} from '../prefs'
-import {entryTitle} from '../title'
+import {visitedAgo} from '../time'
+import {itemTitle} from '../title'
+
+export type VaultTab = 'bookmarks' | 'history'
+
+type Row = {key: string; bookmark: Bookmark; item?: undefined} | {key: string; item: HistoryItem; bookmark?: undefined}
+
+/** Row buttons that only show on hover / focus, or always on the selected row. */
+function rowButtonClass(selected: boolean, alwaysShown = false): string {
+  return cn(
+    'rounded-lg',
+    selected
+      ? 'hover:bg-accent-line/60 text-accent-foreground'
+      : !alwaysShown && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+  )
+}
 
 export function VaultList({
-  entries,
+  data,
+  tab,
+  onTab,
   notice,
   skipCoverNotice,
   onSkipCoverNotice,
-  onOpen,
-  onEdit,
+  onOpenBookmark,
+  onEditBookmark,
   onTogglePause,
+  onOpenHistory,
+  onBookmarkHistory,
+  onDeleteHistory,
+  onClearHistory,
   onAddCurrent,
   onAddManual,
   onSettings,
   onLock
 }: {
-  entries: VaultEntry[]
+  data: VaultData
+  tab: VaultTab
+  onTab: (tab: VaultTab) => void
   notice?: React.ReactNode
   skipCoverNotice: boolean
   onSkipCoverNotice: (skip: boolean) => Promise<void>
-  onOpen: (entry: VaultEntry) => void
-  onEdit: (entry: VaultEntry) => void
-  /** Pauses an active entry or resumes a paused one. */
-  onTogglePause: (entry: VaultEntry) => void
+  onOpenBookmark: (bookmark: Bookmark) => void
+  onEditBookmark: (bookmark: Bookmark) => void
+  /** Pauses the rules covering a protected bookmark, or resumes those of a paused one. */
+  onTogglePause: (bookmark: Bookmark) => void
+  onOpenHistory: (item: HistoryItem) => void
+  onBookmarkHistory: (item: HistoryItem) => void
+  onDeleteHistory: (item: HistoryItem) => void
+  onClearHistory: () => Promise<void>
   onAddCurrent: () => void
   onAddManual: () => void
   onSettings: () => void
   onLock: () => void
 }) {
   const [query, setQuery] = useState('')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [confirmingClear, setConfirmingClear] = useState(false)
   // The header toggle's prefs and `turnOn`, while the sheet before turning on is open.
   const [coverNotice, setCoverNotice] = useState<{mute: boolean; granted: boolean; turnOn: () => void} | null>(null)
   // "Don't show again" counts only once access is granted (without it, the tick
@@ -47,12 +77,19 @@ export function VaultList({
   // known, turning on waits: the toggle is disabled while off.
   const access = usePageAccess()
   const showCoverNotice = !skipCoverNotice || access !== true
-  const visible = useMemo(() => searchEntries(entries, query), [entries, query])
+  const total = tab === 'bookmarks' ? data.bookmarks.length : data.history.length
+  const visible = useMemo<Row[]>(
+    () =>
+      tab === 'bookmarks'
+        ? searchByText(data.bookmarks, query).map((bookmark) => ({key: bookmark.id, bookmark}))
+        : searchByText(data.history, query).map((item) => ({key: item.url, item})),
+    [tab, data.bookmarks, data.history, query]
+  )
   // Opening a site is never a single click: a stray click on a shared screen
   // must not load it. A click (or the arrow keys) only selects a row; its
   // "Open" button or Enter opens it. While searching, the first match is
   // selected, so Enter opens exactly the row that is highlighted.
-  const selected = visible.find((e) => e.id === selectedId) ?? (query.trim() ? visible[0] : undefined)
+  const selected = visible.find((r) => r.key === selectedKey) ?? (query.trim() ? visible[0] : undefined)
   const listRef = useRef<HTMLUListElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   // Focus goes back where it was when the sheet opened (else the search box, where ↑↓ and ↵ work).
@@ -69,11 +106,22 @@ export function VaultList({
     listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'})
   }, [selected])
 
+  function open(row: Row) {
+    if (row.bookmark) onOpenBookmark(row.bookmark)
+    else onOpenHistory(row.item)
+  }
+
   function moveSelection(step: 1 | -1) {
     if (visible.length === 0) return
     const at = selected ? visible.indexOf(selected) : -1
     const next = at === -1 ? (step === 1 ? 0 : visible.length - 1) : (at + step + visible.length) % visible.length
-    setSelectedId(visible[next]!.id)
+    setSelectedKey(visible[next]!.key)
+  }
+
+  /** A history item shows the icon of a bookmark on the same host, if any (it has none of its own). */
+  function iconFor(url: string): string | undefined {
+    const host = hostOf(url)
+    return data.bookmarks.find((b) => b.icon && hostOf(b.url) === host)?.icon
   }
 
   return (
@@ -86,7 +134,7 @@ export function VaultList({
           title={
             <>
               {t('vaultTitle')}
-              <span className="bg-track text-subtle-foreground rounded-full px-2 py-px text-xs font-medium">{entries.length}</span>
+              <span className="bg-track text-subtle-foreground rounded-full px-2 py-px text-xs font-medium">{total}</span>
             </>
           }
           actions={
@@ -125,8 +173,23 @@ export function VaultList({
             </>
           }
         />
+        <div className="px-3 pb-2">
+          <Segmented
+            label={t('tabsLabel')}
+            value={tab}
+            onChange={(next) => {
+              onTab(next)
+              setSelectedKey(null)
+              setConfirmingClear(false)
+            }}
+            options={[
+              {value: 'bookmarks', label: t('tabBookmarks')},
+              {value: 'history', label: t('tabHistory')}
+            ]}
+          />
+        </div>
         {notice}
-        {entries.length > 0 && (
+        {total > 0 && (
           <div className="px-3 pb-2">
             <label className="bg-card focus-within:border-ring focus-within:ring-ring/25 flex h-10 items-center gap-2 rounded-[10px] border px-3 focus-within:ring-3">
               <Search className="text-muted-foreground size-4 shrink-0" aria-hidden />
@@ -139,7 +202,7 @@ export function VaultList({
                 value={query}
                 onChange={(e) => {
                   setQuery(e.target.value)
-                  setSelectedId(null)
+                  setSelectedKey(null)
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -148,7 +211,7 @@ export function VaultList({
                   } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && selected) {
                     // isComposing: Enter that confirms an IME candidate must not open anything.
                     e.preventDefault()
-                    onOpen(selected)
+                    open(selected)
                   }
                 }}
               />
@@ -156,15 +219,22 @@ export function VaultList({
           </div>
         )}
         <ul ref={listRef} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
-          {entries.length === 0 && <li className="text-muted-foreground px-6 py-8 text-center text-[13px] leading-relaxed">{t('vaultEmpty')}</li>}
-          {entries.length > 0 && visible.length === 0 && (
-            <li className="text-muted-foreground p-6 text-center text-[13px]">{t('noMatches')}</li>
+          {total === 0 && (
+            <li className="text-muted-foreground grid grid-cols-1 justify-items-center gap-2 px-6 py-8 text-center text-[13px] leading-relaxed">
+              {t(tab === 'bookmarks' ? 'vaultEmpty' : 'historyEmpty')}
+              {tab === 'history' && <HelpLink topic="history" label="faqHistoryLink" />}
+            </li>
           )}
-          {visible.map((entry) => {
-            const isSelected = entry.id === selected?.id
+          {total > 0 && visible.length === 0 && <li className="text-muted-foreground p-6 text-center text-[13px]">{t('noMatches')}</li>}
+          {visible.map((row) => {
+            const isSelected = row.key === selected?.key
+            const url = row.bookmark?.url ?? row.item!.url
+            const title = itemTitle(row.bookmark ?? row.item!)
+            const coverage = row.bookmark ? coverageOf(data.rules, url) : null
+            const paused = coverage === 'paused'
             return (
               <li
-                key={entry.id}
+                key={row.key}
                 aria-current={isSelected || undefined}
                 className={cn(
                   'group flex h-12 shrink-0 items-center gap-1 rounded-[10px] pr-1.5',
@@ -175,7 +245,7 @@ export function VaultList({
                   type="button"
                   className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
                   onClick={(e) => {
-                    setSelectedId(entry.id)
+                    setSelectedKey(row.key)
                     // A mouse click hands focus back to the search box, where ↑↓ and ↵
                     // work (detail 0 = a keyboard "click": keep focus on the row).
                     if (e.detail > 0) searchRef.current?.focus()
@@ -184,49 +254,76 @@ export function VaultList({
                     // A row reached with Tab: the first Enter selects it, the next opens it.
                     if (e.key === 'Enter' && isSelected) {
                       e.preventDefault()
-                      onOpen(entry)
+                      open(row)
                     }
                   }}
                 >
                   {/* Title only: some domains are revealing on their own, so the
-                      list never shows the URL or the extra hosts, not even in a tooltip. */}
-                  <span className={cn('contents', entry.paused && '*:opacity-50')}>
-                    <SiteAvatar text={entryTitle(entry)} icon={entry.icon} />
-                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{entryTitle(entry)}</span>
+                      list never shows the URL, not even in a tooltip. */}
+                  <span className={cn('contents', paused && '*:opacity-50')}>
+                    <SiteAvatar text={title} icon={row.bookmark ? row.bookmark.icon : iconFor(url)} />
+                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{title}</span>
                   </span>
-                  {entry.paused && (
-                    <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>
+                  {paused && <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>}
+                  {row.item && !isSelected && (
+                    <span className="text-muted-foreground shrink-0 text-[11px] group-hover:hidden">{visitedAgo(row.item.lastVisitedAt)}</span>
                   )}
                 </button>
-                {/* Always shown on a paused row, so it is clear how to resume. */}
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn(
-                    'rounded-lg',
-                    isSelected
-                      ? 'hover:bg-accent-line/60 text-accent-foreground'
-                      : !entry.paused && 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                  )}
-                  onClick={() => onTogglePause(entry)}
-                  aria-label={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
-                  title={t(entry.paused ? 'resumeEntry' : 'pauseEntry')}
-                >
-                  {entry.paused ? <Play /> : <Pause />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className={cn('rounded-lg', isSelected ? 'hover:bg-accent-line/60 text-accent-foreground' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')}
-                  onClick={() => onEdit(entry)}
-                  aria-label={t('edit')}
-                  title={t('edit')}
-                >
-                  <Pencil />
-                </Button>
+                {row.bookmark ? (
+                  <>
+                    {coverage !== 'none' && (
+                      // Always shown on a paused row, so it is clear how to resume.
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className={rowButtonClass(isSelected, paused)}
+                        onClick={() => onTogglePause(row.bookmark)}
+                        aria-label={t(paused ? 'resumeEntry' : 'pauseEntry')}
+                        title={t(paused ? 'resumeEntry' : 'pauseEntry')}
+                      >
+                        {paused ? <Play /> : <Pause />}
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className={rowButtonClass(isSelected)}
+                      onClick={() => onEditBookmark(row.bookmark)}
+                      aria-label={t('edit')}
+                      title={t('edit')}
+                    >
+                      <Pencil />
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    {!findBookmark(data.bookmarks, url) && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        className={rowButtonClass(isSelected)}
+                        onClick={() => onBookmarkHistory(row.item)}
+                        aria-label={t('historyAddBookmark')}
+                        title={t('historyAddBookmark')}
+                      >
+                        <Star />
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className={rowButtonClass(isSelected)}
+                      onClick={() => onDeleteHistory(row.item)}
+                      aria-label={t('historyDelete')}
+                      title={t('historyDelete')}
+                    >
+                      <X />
+                    </Button>
+                  </>
+                )}
                 {isSelected && (
                   // The ↵ hint is a pseudo-element, so the button's text stays just "打开".
-                  <Button size="sm" className="rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']" onClick={() => onOpen(entry)}>
+                  <Button size="sm" className="rounded-lg pr-2.5 pl-3 after:rounded after:border after:border-current/45 after:px-1 after:text-[11px] after:leading-[15px] after:opacity-80 after:content-['↵']" onClick={() => open(row)}>
                     {t('vaultOpen')}
                   </Button>
                 )}
@@ -239,16 +336,43 @@ export function VaultList({
             {t('vaultKeysHint')}
           </p>
         )}
-        <footer className="border-line grid grid-cols-2 gap-2 border-t p-3 pt-2.5">
-          <Button className={buttonClass} onClick={onAddCurrent}>
-            <AppWindow />
-            {t('addCurrentTab')}
-          </Button>
-          <Button variant="outline" className={cn(buttonClass, outlineButtonClass)} onClick={onAddManual}>
-            <Plus />
-            {t('addManually')}
-          </Button>
-        </footer>
+        {tab === 'bookmarks' ? (
+          <footer className="border-line grid grid-cols-2 gap-2 border-t p-3 pt-2.5">
+            <Button className={buttonClass} onClick={onAddCurrent}>
+              <AppWindow />
+              {t('addCurrentTab')}
+            </Button>
+            <Button variant="outline" className={cn(buttonClass, outlineButtonClass)} onClick={onAddManual}>
+              <Plus />
+              {t('addManually')}
+            </Button>
+          </footer>
+        ) : (
+          data.history.length > 0 && (
+            <footer className="border-line flex gap-2 border-t p-3 pt-2.5">
+              {confirmingClear ? (
+                <>
+                  <Button
+                    variant="destructive"
+                    className={buttonClass}
+                    onClick={() => void onClearHistory().then(() => setConfirmingClear(false), console.error)}
+                  >
+                    <Trash2 />
+                    {t('historyClearConfirm')}
+                  </Button>
+                  <Button variant="ghost" className={cn(buttonClass, 'text-subtle-foreground')} onClick={() => setConfirmingClear(false)}>
+                    {t('cancel')}
+                  </Button>
+                </>
+              ) : (
+                <Button variant="outline" className={cn(buttonClass, outlineButtonClass)} onClick={() => setConfirmingClear(true)}>
+                  <Trash2 />
+                  {t('historyClear')}
+                </Button>
+              )}
+            </footer>
+          )
+        )}
       </div>
       {coverNotice && (
         <CoverNotice

@@ -7,7 +7,7 @@
  *   boundaries, so `evil-example.com` never matches `example.com`. Ports are
  *   ignored for `site`.
  * - `exact` matching compares the normalized URL without its fragment. The
- *   scheme is ignored (http and https of the same address are the same entry,
+ *   scheme is ignored (http and https of the same address are the same rule,
  *   so an http→https redirect is still caught); a non-default port is kept.
  *   A trailing slash on the path is ignored (`/a/` and `/a` are the same
  *   address); the query must still match exactly.
@@ -46,6 +46,15 @@ export function normalizeHost(host: string): string | null {
   return hostname || null
 }
 
+/**
+ * Is `host` something `normalizeHost` returns? Not the same as
+ * `normalizeHost(host) === host`: it drops one leading `www.` per call, so a
+ * normalized `www.example.com` (from `www.www.example.com`) would change.
+ */
+export function isNormalizedHost(host: string): boolean {
+  return host !== '' && (normalizeHost(host) === host || normalizeHost(`www.${host}`) === host)
+}
+
 /** The normalized host of an http(s) URL, or null. */
 export function hostOf(url: string): string | null {
   const parsed = parseHttpUrl(url)
@@ -68,7 +77,7 @@ export function normalizeExactUrl(url: string): string | null {
 }
 
 /**
- * Every form an `exact` entry for this URL may have been hashed under: the
+ * Every form an `exact` rule for this URL may have been hashed under: the
  * canonical one, plus the same path with one trailing slash. Match tables
  * written before trailing slashes were ignored hashed the path as typed, and
  * the background cannot rebuild them while the vault is locked.
@@ -96,7 +105,7 @@ function isIpLiteral(host: string): boolean {
  * flag. `history.search` never returns those, yet the address bar still
  * suggests their URLs, so cleanup has to delete them by exact address. These
  * are the addresses such hops most often have. They are all covered by the
- * same `site` or `exact` entry as the input (scheme and `www.` are ignored by
+ * same `site` or `exact` rule as the input (scheme and `www.` are ignored by
  * matching). Empty for anything but http(s).
  */
 export function addressVariants(url: string): string[] {

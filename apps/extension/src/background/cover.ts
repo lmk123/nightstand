@@ -82,6 +82,18 @@ async function covers(url: string | undefined): Promise<boolean> {
   return !matcher.isEmpty && (await matcher.matches(url))
 }
 
+/**
+ * May this tab's title be the cover's neutral one rather than the page's?
+ * Covering is on and the user hasn't shown the tab (it may be covered
+ * already, or about to be). For the history recorder, which then keeps no
+ * title.
+ */
+export async function titleMayBeCovered(tabId: number): Promise<boolean> {
+  if (!(await getPrefs()).cover) return false
+  const state = await serial(async () => (mirror ??= await readTabs())[tabId])
+  return state !== 'shown'
+}
+
 /** Muting goes with the cover: with covering off, no page is ever shown, so it would never be undone. */
 function mutes(prefs: Prefs): boolean {
   return prefs.cover && prefs.mute

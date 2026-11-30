@@ -6,6 +6,13 @@
 export type BackgroundRequest =
   /** Delete existing history for newly protected sites / exact URLs. */
   | {type: 'purge'; hosts: string[]; urls: string[]}
+  /**
+   * Drop these tray records (by `trayItemId`): the popup merged them into
+   * the vault, or the user deleted the history they hold. Only the background writes the tray, so this can't race its
+   * appends. A request that never arrives leaves them in the tray; the
+   * vault's `trayMerged` keeps the next unlock from merging them again.
+   */
+  | {type: 'drained'; ids: string[]}
 
 /** Background → popup. */
 export type PopupNotice = {type: 'panic'}
@@ -73,8 +80,9 @@ export function sendToBackground(request: BackgroundRequest): Promise<unknown> {
 }
 
 export function isBackgroundRequest(message: unknown): message is BackgroundRequest {
-  const type = (message as {type?: unknown} | null)?.type
-  return type === 'purge'
+  const {type, hosts, urls, ids} = (message ?? {}) as Record<string, unknown>
+  const strings = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string')
+  return (type === 'purge' && strings(hosts) && strings(urls)) || (type === 'drained' && strings(ids))
 }
 
 export function isPopupNotice(message: unknown): message is PopupNotice {

@@ -1,4 +1,4 @@
-import {addressVariants, hostCandidates, hostOf, isEntryIcon, type VaultEntry} from '@nightstand/core'
+import {addressVariants, hostCandidates, hostOf, isSiteIcon, type Bookmark} from '@nightstand/core'
 import {isChromiumLike} from '@/lib/browser'
 import {historySince} from './history'
 
@@ -9,11 +9,11 @@ import {historySince} from './history'
  * a letter. Firefox has no such endpoint, so there it is always a letter.
  *
  * Chrome drops a page's cached icon together with its history, so vault
- * entries get their icon captured at save time (before the purge) and stored
- * encrypted with the entry. A later visit to a protected site caches its icon
- * again, and that one stays even though the visit's history is deleted right
- * away (both checked in e2e), so entries still without an icon are looked up
- * again on unlock. Quick Links are ordinary sites whose history stays, so
+ * bookmarks get their icon captured at save time (before the purge) and
+ * stored encrypted with the bookmark. A later visit to a protected site
+ * caches its icon again, and that one stays even though the visit's history
+ * is deleted right away (both checked in e2e), so bookmarks still without an
+ * icon are looked up again on unlock. Quick Links are ordinary sites whose history stays, so
  * they are looked up live.
  *
  * Chrome falls back to any cached page of the same host, but the host must
@@ -22,9 +22,9 @@ import {historySince} from './history'
 
 /** Pixels per side of a stored icon: crisp at 16 CSS px on a 2× screen. */
 const SIZE = 32
-/** Most addresses tried per entry before giving up. */
+/** Most addresses tried per bookmark before giving up. */
 const MAX_TRIES = 16
-/** How long unlocking waits for icons of entries that have none, in ms. */
+/** How long unlocking waits for icons of bookmarks that have none, in ms. */
 const REFRESH_BUDGET_MS = 1500
 /** An address no profile has an icon for: what Chrome answers with then. */
 const NO_ICON_PAGE = 'https://nightstand.invalid/'
@@ -83,7 +83,7 @@ async function cachedIcon(pageUrl: string): Promise<string | null> {
     return null
   }
   if (!icon || samePixels(icon.pixels, none.pixels)) return null
-  return isEntryIcon(icon.dataUrl) ? icon.dataUrl : null
+  return isSiteIcon(icon.dataUrl) ? icon.dataUrl : null
 }
 
 /** Quick Links: the cached icon of an ordinary site, looked up each time the list is shown. */
@@ -92,26 +92,27 @@ export function lookupIcon(pageUrl: string): Promise<string | null> {
   return cachedIcon(pageUrl).catch(() => null)
 }
 
+type Saved = Pick<Bookmark, 'url'>
+
 /**
- * The entry's address and its site root, each over http(s) and with and
+ * The bookmark's address and its site root, each over http(s) and with and
  * without `www.`: one of them shares the host of whatever page Chrome cached
  * the icon for, in the common cases.
  */
-function siteAddresses(entry: VaultEntry): string[] {
-  const host = hostOf(entry.url)
+function siteAddresses(bookmark: Saved): string[] {
+  const host = hostOf(bookmark.url)
   if (!host) return []
-  return [...new Set([...addressVariants(entry.url), ...addressVariants(`https://${host}/`)])]
+  return [...new Set([...addressVariants(bookmark.url), ...addressVariants(`https://${host}/`)])]
 }
 
 /**
- * Pages of the entry's own host (or its subdomains) that Chrome may hold an
- * icon for: the entry's site addresses first, then what history has, newest
- * first. Extra hosts are left out — the icon is the site's own.
+ * Pages of the bookmark's own host (or its subdomains) that Chrome may hold
+ * an icon for: its site addresses first, then what history has, newest first.
  */
-async function* candidates(entry: VaultEntry): AsyncGenerator<string> {
-  const host = hostOf(entry.url)
+async function* candidates(bookmark: Saved): AsyncGenerator<string> {
+  const host = hostOf(bookmark.url)
   if (!host) return
-  yield* siteAddresses(entry)
+  yield* siteAddresses(bookmark)
   for await (const item of historySince(0, host)) {
     const itemHost = item.url ? hostOf(item.url) : null
     if (item.url && itemHost && hostCandidates(itemHost).includes(host)) yield item.url
@@ -119,14 +120,14 @@ async function* candidates(entry: VaultEntry): AsyncGenerator<string> {
 }
 
 /**
- * Vault entries: captures the site's icon to store with the entry. Call it
- * before the entry's history is purged. Undefined when there is none.
+ * Vault bookmarks: captures the site's icon to store with the bookmark. Call
+ * it before the site's history is purged. Undefined when there is none.
  */
-export async function captureIcon(entry: VaultEntry): Promise<string | undefined> {
+export async function captureIcon(bookmark: Saved): Promise<string | undefined> {
   if (!isChromiumLike) return undefined
   try {
     const tried = new Set<string>()
-    for await (const url of candidates(entry)) {
+    for await (const url of candidates(bookmark)) {
       if (tried.has(url)) continue
       tried.add(url)
       const icon = await cachedIcon(url)
@@ -140,30 +141,30 @@ export async function captureIcon(entry: VaultEntry): Promise<string | undefined
 }
 
 /**
- * On unlock: icons for entries that have none, found since they were saved
+ * On unlock: icons for bookmarks that have none, found since they were saved
  * (a visit after saving caches the site's icon again). Only the site
  * addresses are tried — a protected site has no history left to search —
  * and only for `REFRESH_BUDGET_MS`; whatever is found by then is returned,
- * by entry id.
+ * by bookmark id.
  */
-export async function findMissingIcons(entries: readonly VaultEntry[]): Promise<Map<string, string>> {
+export async function findMissingIcons(bookmarks: readonly Bookmark[]): Promise<Map<string, string>> {
   const found = new Map<string, string>()
   if (!isChromiumLike) return found
-  const lookups = entries
-    .filter((entry) => !entry.icon)
-    .map(async (entry) => {
-      for (const url of siteAddresses(entry)) {
+  const lookups = bookmarks
+    .filter((bookmark) => !bookmark.icon)
+    .map(async (bookmark) => {
+      for (const url of siteAddresses(bookmark)) {
         const icon = await cachedIcon(url).catch(() => null)
-        if (icon) return void found.set(entry.id, icon)
+        if (icon) return void found.set(bookmark.id, icon)
       }
     })
   await Promise.race([Promise.all(lookups), new Promise((resolve) => setTimeout(resolve, REFRESH_BUDGET_MS))])
   return new Map(found)
 }
 
-/** `entry` with a captured icon when it has none yet and one is cached. */
-export async function withIcon(entry: VaultEntry): Promise<VaultEntry> {
-  if (entry.icon) return entry
-  const icon = await captureIcon(entry)
-  return icon ? {...entry, icon} : entry
+/** `bookmark` with a captured icon when it has none yet and one is cached. */
+export async function withIcon<T extends Saved & {icon?: string}>(bookmark: T): Promise<T> {
+  if (bookmark.icon) return bookmark
+  const icon = await captureIcon(bookmark)
+  return icon ? {...bookmark, icon} : bookmark
 }

@@ -1,16 +1,18 @@
 // Background: service worker on Chromium, event page on Firefox.
 //
 // Cleans history for protected sites (also while the vault is locked, using
-// only the hashed match table), registers the page script while covering is
-// on, mutes protected tabs and answers that page script, and handles the
-// panic shortcut. It never sees the vault key.
+// only the hashed match table), records visits to them into the tray with the
+// vault's public key, registers the page script while covering is on, mutes
+// protected tabs and answers that page script, and handles the panic
+// shortcut. It never sees the vault key, and can't read the tray.
 import {applyIcon} from '@/platform/icons'
 import {isBackgroundRequest, isPageRequest, type PageReply} from '@/platform/messages'
 import {loadLinks, removeRetiredKeys} from '@/platform/storage'
-import {fullScan, handleVisited, incrementalScan, isOwnPage, purgeEntries} from './cleaner'
+import {fullScan, handleVisited, incrementalScan, isOwnPage, purgeRules} from './cleaner'
 import {handlePageRequest} from './cover'
 import {reconcilePageScript} from './page-script'
 import {panic} from './panic'
+import {dropTrayItems} from './recorder'
 
 const SCAN_ALARM = 'scan'
 const SCAN_PERIOD_MINUTES = 15
@@ -48,7 +50,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   // Everything else only from our own popup.
   if (!isBackgroundRequest(message)) return
-  purgeEntries(message.hosts, message.urls).then(
+  const work = message.type === 'purge' ? purgeRules(message.hosts, message.urls) : dropTrayItems(message.ids)
+  work.then(
     () => sendResponse({ok: true}),
     (error: unknown) => {
       console.error(error)

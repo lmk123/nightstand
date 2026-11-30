@@ -2,14 +2,17 @@ import {useEffect, useMemo, useState} from 'react'
 import {Folder} from 'lucide-react'
 import {cn} from 'cn'
 import {
-  activeEntriesCoverUrl,
-  addEntry,
-  createEntry,
-  findDuplicate,
+  addBookmark,
+  addRule,
+  coverageOf,
+  createBookmark,
+  createRule,
+  findBookmark,
   hostOf,
+  type Bookmark,
   type MatchMode,
-  type VaultData,
-  type VaultEntry
+  type Rule,
+  type VaultData
 } from '@nightstand/core'
 import {Button} from '@/components/ui/button'
 import {Checkbox} from '@/components/ui/checkbox'
@@ -27,8 +30,9 @@ import {HelpLink} from '../help'
 const ICON_CONCURRENCY = 6
 
 /**
- * Move sites from browser bookmarks into Nightstand. Optionally deletes the
- * original bookmarks; the caller purges history for everything imported.
+ * Move browser bookmarks into Nightstand: each becomes a vault bookmark, and
+ * sites no rule covers yet get one (with the chosen scope). Optionally
+ * deletes the original bookmarks; the caller protects the new rules.
  */
 export function BookmarkImport({
   data,
@@ -36,14 +40,14 @@ export function BookmarkImport({
   onBack
 }: {
   data: VaultData
-  onImport: (next: VaultData, added: VaultEntry[]) => Promise<void>
+  onImport: (next: VaultData) => Promise<void>
   onBack: () => void
 }) {
   const [rows, setRows] = useState<BookmarkRow[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [matchMode, setMatchMode] = useState<MatchMode>('site')
   const [removeOriginals, setRemoveOriginals] = useState(true)
-  /** The last import: entries added, and paused entries its bookmarks duplicated. */
+  /** The last import: bookmarks added, and those on sites whose protection is paused. */
   const [done, setDone] = useState<{added: number; paused: number} | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -67,42 +71,36 @@ export function BookmarkImport({
     setBusy(true)
     setFailed(false)
     try {
-      const fresh: VaultEntry[] = []
-      /** Bookmark id → the paused entry it duplicates. */
-      const pausedDuplicates = new Map<string, {entryId: string; url: string}>()
       const now = Date.now()
+      const fresh: Bookmark[] = []
+      const rules: Rule[] = []
+      // A bookmark on a paused site stays unprotected: said in the result,
+      // and the original is kept, as the site is meant to show normally
+      // while paused.
+      const keep = new Set<string>()
+      // Of those, the ones imported now (the result says they were); the rest were in the vault already.
+      let pausedImported = 0
       for (const id of selected) {
         const row = byId.get(id)
         if (!row?.url) continue
-        const entry = createEntry({url: row.url, title: row.title, matchMode}, now)
-        const existing = findDuplicate(data.entries, entry)
-        if (existing?.paused) pausedDuplicates.set(id, {entryId: existing.id, url: row.url})
-        if (existing || findDuplicate(fresh, entry)) continue
-        fresh.push(entry)
+        const coverage = coverageOf([...data.rules, ...rules], row.url)
+        if (coverage === 'none') rules.push(createRule(row.url, matchMode, now))
+        else if (coverage === 'paused') keep.add(id)
+        if (findBookmark(data.bookmarks, row.url) || findBookmark(fresh, row.url)) continue
+        fresh.push(createBookmark({url: row.url, title: row.title}, now))
+        if (coverage === 'paused') pausedImported++
       }
       // Before the caller purges history, which takes the cached icon with it.
       // Several at once: one after another, a big folder takes long enough
       // that the popup gets closed and nothing is imported.
       const added = await mapConcurrent(fresh, ICON_CONCURRENCY, withIcon)
-      // A bookmark for a paused entry adds nothing and stays unprotected: said
-      // in the result, and the bookmark itself is kept, as the site is meant
-      // to show normally while paused. Unless another active entry (already
-      // there or added now) still protects its URL: then it goes as usual.
-      const protecting = [...data.entries, ...added]
-      const paused = new Set<string>()
-      const keep = new Set<string>()
-      for (const [id, {entryId, url}] of pausedDuplicates) {
-        if (activeEntriesCoverUrl(protecting, url)) continue
-        paused.add(entryId)
-        keep.add(id)
-      }
-      await onImport(
-        added.reduce((next, entry) => addEntry(next, entry), data),
-        added
-      )
+      let next = rules.reduce(addRule, data)
+      // In their original order, at the top of the list.
+      for (const bookmark of [...added].reverse()) next = addBookmark(next, bookmark)
+      await onImport(next)
       if (removeOriginals) await removeBookmarks([...selected].filter((id) => !keep.has(id)))
       setSelected(new Set())
-      setDone({added: added.length, paused: paused.size})
+      setDone({added: added.length, paused: pausedImported})
     } catch (error) {
       console.error(error)
       setFailed(true)

@@ -36,26 +36,17 @@
     "message": "Edit"
   },
   "pauseEntry": {
-    "message": "Pause: stop covering this site and deleting its history"
+    "message": "Pause protecting this site: stop covering it and deleting its history"
   },
   "resumeEntry": {
-    "message": "Resume: its history and bookmarks will be deleted again"
+    "message": "Resume protecting: its history and bookmarks will be moved into Nightstand and deleted again"
   },
   "entryPaused": {
     "message": "Paused"
   },
-  "pauseOverlap": {
-    "message": "Paused, but $TITLES$ still protect part or all of this site: there it is still covered and its history still deleted. To pause it fully, pause those too.",
-    "placeholders": {
-      "titles": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
-  },
   "listLocale": {
     "message": "en",
-    "description": "BCP 47 tag of this catalog's language, used to join names into a list. Not shown."
+    "description": "BCP 47 tag of this catalog's language, used to format times. Not shown."
   },
   "delete": {
     "message": "Delete"
@@ -73,28 +64,10 @@
     "message": "Please confirm before saving"
   },
   "saveNoticeSite": {
-    "message": "Once you confirm, this will immediately delete the following for this site (including all subdomains):"
-  },
-  "saveNoticeSiteExtra": {
-    "message": "Once you confirm, this will immediately delete the following for this site and its extra domains ($COUNT$), all including subdomains:",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
+    "message": "Once you confirm, this site (including all subdomains) is protected, and the following is moved into Nightstand and deleted from the browser:"
   },
   "saveNoticeExact": {
-    "message": "Once you confirm, this will immediately delete the following for this URL:"
-  },
-  "saveNoticeExactExtra": {
-    "message": "Once you confirm, this will immediately delete the following for this URL and its extra domains ($COUNT$, including subdomains):",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
+    "message": "Once you confirm, this URL is protected, and the following is moved into Nightstand and deleted from the browser:"
   },
   "saveNoticeHistory": {
     "message": "Pages in history: $COUNT$",
@@ -115,7 +88,7 @@
     }
   },
   "saveNoticeAutoClean": {
-    "message": "After saving, the browsing history of every visit will be deleted automatically"
+    "message": "From then on, every visit is deleted from the browser's history and kept in Nightstand's History instead"
   },
   "saveNoticeCover": {
     "message": "Its pages will open covered until you click “Show page” (you can turn enhanced mode off at any time)"
@@ -124,7 +97,7 @@
     "message": "Its pages will open covered and muted until you click “Show page” (you can turn enhanced mode off at any time)"
   },
   "saveNoticeEffects": {
-    "message": "This can't be undone, and address bar suggestions that came from them disappear too. Cookies, cache and download history are not affected."
+    "message": "History older than 90 days isn't kept. Address bar suggestions that came from them disappear too. Cookies, cache and download history are not affected."
   },
   "saveCheckTitle": {
     "message": "Saved. Check the address bar right away"
@@ -136,7 +109,7 @@
     "message": "While a tab of this site is still open, a \"Switch to this tab\" suggestion is normal. Close the tab and try again."
   },
   "saveCheckIfStill": {
-    "message": "If it still shows up: look at that suggestion's URL. If the domain is different, add it to this entry's \"Extra domains\". You can also select it with the arrow keys and press Shift+Delete (Shift+Fn+Delete on a Mac) to remove it."
+    "message": "If it still shows up: look at that suggestion's URL. If the domain is different, add it under Settings → Protected sites. You can also select it with the arrow keys and press Shift+Delete (Shift+Fn+Delete on a Mac) to remove it."
   },
   "saveCheckDismiss": {
     "message": "Got it"
@@ -222,6 +195,15 @@
   "vaultTitle": {
     "message": "Saved"
   },
+  "tabsLabel": {
+    "message": "Show"
+  },
+  "tabBookmarks": {
+    "message": "Bookmarks"
+  },
+  "tabHistory": {
+    "message": "History"
+  },
   "vaultOpen": {
     "message": "Open"
   },
@@ -231,8 +213,23 @@
   "vaultEmpty": {
     "message": "Nothing saved yet. Add the current tab, or enter a URL by hand."
   },
+  "historyEmpty": {
+    "message": "No history yet. Pages of protected sites you visit show up here (for 90 days), never in the browser's history."
+  },
+  "historyAddBookmark": {
+    "message": "Add to bookmarks"
+  },
+  "historyDelete": {
+    "message": "Delete from history"
+  },
+  "historyClear": {
+    "message": "Clear history"
+  },
+  "historyClearConfirm": {
+    "message": "Clear all history"
+  },
   "noMatches": {
-    "message": "No matching entries"
+    "message": "No matches"
   },
   "vaultKeysHint": {
     "message": "↑↓ select　↵ open",
@@ -248,10 +245,10 @@
     "message": "The current tab isn't a regular web page and can't be added."
   },
   "entryAddTitle": {
-    "message": "Add link"
+    "message": "Add bookmark"
   },
   "entryEditTitle": {
-    "message": "Edit link"
+    "message": "Edit bookmark"
   },
   "fieldUrl": {
     "message": "URL"
@@ -263,25 +260,19 @@
     "message": "Untitled"
   },
   "fieldMatchMode": {
-    "message": "Clean up"
+    "message": "Protect"
+  },
+  "bookmarkCoveredPaused": {
+    "message": "This site's protection is paused: the bookmark is saved, but the site isn't covered and its history isn't deleted until you resume it."
+  },
+  "bookmarkCoveredActive": {
+    "message": "This URL is already protected."
   },
   "matchSite": {
     "message": "Whole site (including all subdomains)"
   },
   "matchExact": {
     "message": "This URL only"
-  },
-  "fieldExtraHosts": {
-    "message": "Extra domains ($COUNT$)",
-    "placeholders": {
-      "count": {
-        "content": "$1",
-        "example": "2"
-      }
-    }
-  },
-  "fieldExtraHostsHint": {
-    "message": "One domain per line, including all subdomains; you can also paste a URL. Use this for other domains the site sends you to, such as a payment page or the domain that plays its videos — their history is deleted along with it."
   },
   "errInvalidUrl": {
     "message": "Enter a URL that starts with http or https"
@@ -295,26 +286,70 @@
       }
     }
   },
-  "errDuplicatePaused": {
-    "message": "Already saved, but paused: $TITLE$. Resume it in the list to protect it.",
-    "placeholders": {
-      "title": {
-        "content": "$1",
-        "example": "Example"
-      }
-    }
-  },
-  "errExtraHost": {
-    "message": "Not a valid domain: $TEXT$",
-    "placeholders": {
-      "text": {
-        "content": "$1",
-        "example": "ftp://x"
-      }
-    }
-  },
   "settingsTitle": {
     "message": "Settings"
+  },
+  "sitesTitle": {
+    "message": "Protected sites"
+  },
+  "sitesEmpty": {
+    "message": "No protected sites yet. Adding a bookmark protects its site; you can also add one here."
+  },
+  "sitesAdd": {
+    "message": "Add site"
+  },
+  "siteDeleteText": {
+    "message": "Stop protecting $SITE$? Also deleted, as nothing else protects them — bookmarks: $BOOKMARKS$, history items: $HISTORY$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "2"
+      },
+      "history": {
+        "content": "$3",
+        "example": "5"
+      }
+    }
+  },
+  "ruleAddTitle": {
+    "message": "Add protected site"
+  },
+  "fieldRule": {
+    "message": "Domain or URL"
+  },
+  "fieldRuleHint": {
+    "message": "For example a domain the site sends you to: a payment page, or where its videos play from."
+  },
+  "errRuleExists": {
+    "message": "Already in the list: $SITE$",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "errRuleExistsPaused": {
+    "message": "Already in the list, but paused: $SITE$. Resume it to protect it.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
+  },
+  "errRuleCovered": {
+    "message": "Already protected as part of $SITE$.",
+    "placeholders": {
+      "site": {
+        "content": "$1",
+        "example": "example.com"
+      }
+    }
   },
   "newPassLabel": {
     "message": "New passphrase"
@@ -371,7 +406,7 @@
     "message": "Saving URLs"
   },
   "saveNoticeSetting": {
-    "message": "Before saving, show what history and bookmarks will be deleted"
+    "message": "Before protecting a new site, show what history and bookmarks will be moved out of the browser"
   },
   "saveCheckSetting": {
     "message": "After saving, remind me to check the address bar"
@@ -485,7 +520,7 @@
     "message": "Import backup"
   },
   "backupImportHint": {
-    "message": "Entries in the backup are merged into the current list; for duplicate URLs the newer entry is kept. Your current passphrase and recovery code stay the same. As when saving an entry, the imported sites' history and bookmarks are deleted."
+    "message": "Bookmarks, protected sites and history in the backup are merged into your current ones; for duplicates the newer copy is kept. Your current passphrase and recovery code stay the same. As when protecting a new site, the browser's history and bookmarks for newly protected sites are moved into Nightstand and deleted."
   },
   "backupChooseFile": {
     "message": "Choose backup file"
@@ -506,7 +541,7 @@
     "message": "Import"
   },
   "backupImported": {
-    "message": "Import complete: $ADDED$ added, $UPDATED$ updated.",
+    "message": "Import complete. Bookmarks: $ADDED$ added, $UPDATED$ updated. Sites: $RULES$ added. History: $HISTORY$ added.",
     "placeholders": {
       "added": {
         "content": "$1",
@@ -514,7 +549,28 @@
       },
       "updated": {
         "content": "$2",
-        "example": "1"
+        "example": "3"
+      },
+      "rules": {
+        "content": "$3",
+        "example": "3"
+      },
+      "history": {
+        "content": "$4",
+        "example": "3"
+      }
+    }
+  },
+  "backupMovedFromBrowser": {
+    "message": "Newly protected sites: moved into Nightstand and deleted from the browser. Pages in history: $HISTORY$. Bookmarks: $BOOKMARKS$.",
+    "placeholders": {
+      "history": {
+        "content": "$1",
+        "example": "12"
+      },
+      "bookmarks": {
+        "content": "$2",
+        "example": "3"
       }
     }
   },
@@ -540,7 +596,7 @@
     "message": "Warning: the exported file is not encrypted"
   },
   "plainExportWarning": {
-    "message": "Anyone who can open this file can see every URL and title you've saved. The file also appears in the browser's download history. Export only when you really need to, and delete it as soon as you're done."
+    "message": "Anyone who can open this file can see every bookmark and protected site you've saved (history is not included). The file also appears in the browser's download history. Export only when you really need to, and delete it as soon as you're done."
   },
   "plainExportConfirm": {
     "message": "I understand, export anyway"
@@ -579,7 +635,7 @@
     "message": "Delete the original bookmarks after import"
   },
   "bmImported": {
-    "message": "Imported: $COUNT$. Browsing history for these sites has been cleaned.",
+    "message": "Imported bookmarks: $COUNT$. Browsing history for newly protected sites has been cleaned.",
     "placeholders": {
       "count": {
         "content": "$1",
@@ -588,11 +644,11 @@
     }
   },
   "bmImportPausedSkipped": {
-    "message": "Already in the list but paused, so not imported, their bookmarks kept and their history not cleaned: $COUNT$. Resume them in the list to protect them.",
+    "message": "On sites whose protection is paused: $COUNT$. They were imported, but their original bookmarks were kept and their history not cleaned. Resume those sites to protect them.",
     "placeholders": {
       "count": {
         "content": "$1",
-        "example": "2"
+        "example": "3"
       }
     }
   },
@@ -618,7 +674,7 @@
     "message": "What's the difference between \"Whole site\" and \"This URL only\"?"
   },
   "faqMatchIntro": {
-    "message": "Say the saved URL is example.com/docs/guide. Here's whether a later visit to each of these URLs gets deleted from history:"
+    "message": "Say the protected URL is example.com/docs/guide. Here's whether a later visit to each of these URLs gets deleted from history:"
   },
   "faqColUrl": {
     "message": "URL visited"
@@ -649,35 +705,53 @@
   "faqMatchTip": {
     "message": "If you want the address bar to never suggest the site at all, choose \"Whole site\"."
   },
-  "faqExtraLink": {
-    "message": "What are extra domains, and how do I find them?"
+  "faqSitesLink": {
+    "message": "What are protected sites?"
   },
-  "faqExtraQ": {
-    "message": "What are \"Extra domains\", and how do I find the ones to add?"
+  "faqSitesQ": {
+    "message": "How do bookmarks relate to protected sites, and how do I add other domains a site uses?"
   },
-  "faqExtra1": {
+  "faqSites0": {
+    "message": "Protection is set per site, not per bookmark. A bookmark is protected when a site under Settings → Protected sites covers its URL; adding a bookmark for a site that isn't protected yet adds the site there too. Deleting a bookmark leaves its site protected; pausing a bookmark pauses its site, and with it every bookmark on that site."
+  },
+  "faqSites1": {
     "message": "Some sites send you to other domains: a dedicated payment page when you pay, or the video server's own address when you play a video (for example video.twimg.com). Those domains aren't part of the site itself, so \"Whole site\" doesn't cover them; their history stays behind and the address bar still suggests them."
   },
-  "faqExtra2": {
-    "message": "Add them to the entry's \"Extra domains\", one per line. Extra domains are always treated as \"Whole site\", including all subdomains, whichever option the entry itself uses: their existing browsing history and bookmarks are deleted when you save, and every later visit is deleted automatically, even while locked."
+  "faqSites2": {
+    "message": "Add them under Settings → Protected sites → Add site, as a whole site (including all subdomains): their existing browsing history and bookmarks are moved into Nightstand and deleted, and every later visit is deleted automatically, even while locked."
   },
-  "faqExtraFindTitle": {
+  "faqSitesFindTitle": {
     "message": "How to find these domains"
   },
-  "faqExtraFind1": {
+  "faqSitesFind1": {
     "message": "Open chrome://history in the address bar (in Firefox, the History window: Ctrl+Shift+H on Windows, ⌘⇧H on a Mac) and search for:"
   },
-  "faqExtraFind2": {
+  "faqSitesFind2": {
     "message": "the site's domain, for example example.com — finds entries whose URL contains it;"
   },
-  "faqExtraFind3": {
+  "faqSitesFind3": {
     "message": "words from the site's name or page titles — pages on another domain often still carry the site's name in their title, even though the URL is a different domain."
   },
-  "faqExtraFind4": {
+  "faqSitesFind4": {
     "message": "Look at the domain shown next to each result; any that differ from the site itself are the extra domains to add. You can also copy that entry's URL and paste it straight in — the domain is extracted when you save."
   },
-  "faqExtraTip": {
-    "message": "It's best to look before you add the entry: once it's saved, the site's own history is gone and only words in titles are left to search for. And don't add big everyday sites (such as google.com): all history for them and every subdomain would be deleted."
+  "faqSitesTip": {
+    "message": "It's best to look before you protect the site itself: afterwards its own history is gone from the browser and only words in titles are left to search for. And don't add big everyday sites (such as google.com): all history for them and every subdomain would be deleted."
+  },
+  "faqHistoryLink": {
+    "message": "What does History keep?"
+  },
+  "faqHistoryQ": {
+    "message": "What does History keep, and how?"
+  },
+  "faqHistory1": {
+    "message": "Every page of a protected site that you open in a tab is listed under History, newest first — handy for picking up where you left off. Each address appears once, with the time of its last visit. Incognito windows are never recorded."
+  },
+  "faqHistory2": {
+    "message": "History is kept for 90 days, encrypted like your bookmarks, and never appears in the browser's own history. When you protect a new site, its browser history from the last 90 days is moved here first. Clear it any time with \"Clear history\"."
+  },
+  "faqHistory3": {
+    "message": "While the list is locked, visits are encrypted with a separate public key and set aside; they're added to History the next time you unlock. Nightstand can add to that queue while locked but can't read it."
   },
   "faqCoverLink": {
     "message": "What is enhanced mode?"
@@ -710,13 +784,13 @@
     "message": "All data stays in this computer's browser and is never uploaded anywhere."
   },
   "faqStore2": {
-    "message": "Your list (URLs, titles, extra domains) is encrypted with AES-256-GCM. The key that decrypts it exists only in the memory of the unlocked popup; it's destroyed when the popup closes and is never written to disk."
+    "message": "Your bookmarks, protected sites and history are encrypted with AES-256-GCM. The key that decrypts them exists only in the memory of the unlocked popup; it's destroyed when the popup closes and is never written to disk."
   },
   "faqStore3": {
     "message": "Your passphrase and recovery code are each turned into a key with PBKDF2 (600,000 iterations), and that key unlocks the list's key. The encryption itself can't realistically be broken; the only thing an attacker can go after is the passphrase."
   },
   "faqStore4": {
-    "message": "One thing to be aware of: so that history can be cleaned while locked, the extension also keeps a match table of which sites to clean. It stores only salted hashes, so the URLs can't be read directly — but someone with your browser data could hash a list of common sites and compare, to confirm whether you added a well-known site; they can also see how many entries there are. Titles are not exposed this way."
+    "message": "One thing to be aware of: so that history can be cleaned while locked, the extension also keeps a match table of which sites to clean. It stores only salted hashes, so the URLs can't be read directly — but someone with your browser data could hash a list of common sites and compare, to confirm whether you added a well-known site; they can also see how many entries there are. Titles are not exposed this way. Visits made while locked are held encrypted with a separate public key until the next unlock: the extension can add to that queue but can't read it, and someone looking at it sees only how many visits are waiting."
   },
   "faqStore5": {
     "message": "Nightstand protects against bystanders: projecting, screen sharing, someone looking over your shoulder. It can't protect against someone with full control of this computer, and it has no effect on Google account activity, DNS or network-level records."

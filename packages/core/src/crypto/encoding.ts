@@ -54,3 +54,14 @@ export function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!
   return diff === 0
 }
+
+/** Base64url without padding, as JWK fields use it. */
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** Throws on malformed input, like `base64ToBytes`. */
+export function base64UrlToBytes(text: string): Bytes {
+  const base64 = text.replace(/-/g, '+').replace(/_/g, '/')
+  return base64ToBytes(base64 + '='.repeat((4 - (base64.length % 4)) % 4))
+}

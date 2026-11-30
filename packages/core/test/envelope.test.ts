@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest'
 import {
   DEFAULT_ITERATIONS,
   changePassphrase,
-  createEntry,
+  createBookmark,
   createVault,
   emptyVaultData,
   isCoreError,
@@ -11,14 +11,14 @@ import {
   sealVault,
   unlockWithPassphrase,
   unlockWithRecoveryCode,
-  addEntry,
+  addBookmark,
   type VaultData
 } from '../src/index.ts'
 
 const FAST = {iterations: 1_000}
 
 function sampleData(): VaultData {
-  return addEntry(emptyVaultData(), createEntry({url: 'example.com', title: '中文标题'}, 1, 'e1'))
+  return addBookmark(emptyVaultData(), createBookmark({url: 'example.com', title: '中文标题'}, 1, 'e1'))
 }
 
 describe('envelope encryption', () => {

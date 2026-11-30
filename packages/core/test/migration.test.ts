@@ -9,19 +9,24 @@ import {
 } from '../src/index.ts'
 import fixture from './fixtures/v1.json' with {type: 'json'}
 
-// The v1 payload as the current build reads it: v2 gave every entry
-// `extraHosts`, v3 dropped `note` and `tags`, v4 added an optional `icon`
-// (absent here), and the retired `openMode` setting is dropped.
+// The v1 payload as the current build reads it: each entry became a
+// bookmark and a rule (v5), `note` and `tags` were dropped (v3), and the
+// retired `openMode` setting is dropped.
 const expected = {
-  ...fixture.expected,
-  version: 4,
-  settings: {},
-  entries: fixture.expected.entries.map((e) => {
-    const out: Record<string, unknown> = {...e, extraHosts: []}
+  version: 5,
+  rules: [
+    {mode: 'site', host: 'example.com', createdAt: 1700000000000},
+    {mode: 'exact', url: 'https://example.org/page?q=1', createdAt: 1700000100000}
+  ],
+  bookmarks: fixture.expected.entries.map((e) => {
+    const out: Record<string, unknown> = {...e}
     delete out.note
     delete out.tags
+    delete out.matchMode
     return out
-  })
+  }),
+  history: [],
+  settings: {}
 }
 
 // `fixture` is a v1 vault frozen at the time v1 shipped. Every future build

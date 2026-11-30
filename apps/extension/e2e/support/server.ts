@@ -36,6 +36,12 @@ export function solidPng([r, g, b]: [number, number, number]): Buffer {
  * Chrome records without the chain-end flag (hidden from `history.search`,
  * like a server redirect hop).
  *
+ * `?title=…` gives any other page that title instead of its host and path;
+ * `/late-title?title=…&delay=ms` sets it by script only after `delay`
+ * (default 3000 ms), starting untitled. `/blink-title?title=…&every=ms`
+ * keeps switching between that title and "(1) " plus it, every `every` ms
+ * (default 500), like an unread count.
+ *
  * `/iconic?rgb=r,g,b` is a page with a solid-colour icon (default red),
  * served from `/icon.png?rgb=…`; other pages have none. `&delay=ms` holds
  * the icon back that long, like a real network would.
@@ -63,8 +69,23 @@ export async function startTestServer(): Promise<{port: number; close: () => Pro
       res.end(`<!doctype html><script>location.replace(${to})</script>`)
       return
     }
+    if (url.pathname === '/late-title') {
+      const title = JSON.stringify(url.searchParams.get('title') ?? '')
+      const delay = Number(url.searchParams.get('delay') ?? 3000)
+      res.end(`<!doctype html><title></title><script>setTimeout(() => (document.title = ${title}), ${delay})</script><p>ok`)
+      return
+    }
+    if (url.pathname === '/blink-title') {
+      const title = JSON.stringify(url.searchParams.get('title') ?? '')
+      const every = Number(url.searchParams.get('every') ?? 500)
+      res.end(
+        `<!doctype html><title></title><script>let n = 0; document.title = ${title}; setInterval(() => (document.title = (++n % 2 ? '(1) ' : '') + ${title}), ${every})</script><p>ok`
+      )
+      return
+    }
     // Host and path, whether Chrome sends the request line's target as a path or a whole URL.
-    res.end(`<!doctype html><title>${req.headers.host ?? ''}${url.pathname}${url.search}</title><p>ok`)
+    const title = url.searchParams.get('title') ?? `${req.headers.host ?? ''}${url.pathname}${url.search}`
+    res.end(`<!doctype html><title>${title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title><p>ok`)
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   return {

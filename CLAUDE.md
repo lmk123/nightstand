@@ -45,9 +45,9 @@ pnpm run store          # 构建并打 zip，再生成 Chrome 网上应用店的
 - **唯一的界面是 action popup。** 没有 options 页、侧边栏、新标签页覆盖，也绝不打开扩展自己的标签页。所有界面（引导、伪装界面、伪装设置、锁屏、保险箱列表、真正的设置……）都是 popup 里的视图。唯一的例外是受保护网页上的遮罩（见下一条）：它只有一个“显示页面”按钮，不承载任何别的功能或设置。
 - **只有一个 content script：遮罩（`src/content/cover.ts`）。** 任何解密数据都不进入网页脚本。不要再加别的网页脚本或 host 权限。遮罩默认关闭；它的“所有网站”权限是可选的，用户打开遮罩时才申请，脚本由后台动态注册（不写在 manifest 的 `content_scripts` 里）。
 - **网站图标只来自浏览器本地缓存**（Chromium 的 `_favicon`），绝不走网络（不抓 `/favicon.ico`，不用图标服务）。
-- **保险箱密钥（DEK）只存在于 popup 内存里。** 绝不写入任何存储（包括 `storage.session`），也绝不发给 background。关闭 popup 就销毁它——这*就是*上锁。没有“保持解锁 N 分钟”，没有定时器，不用 `idle`。
+- **保险箱密钥（DEK）只存在于 popup 内存里。** 绝不写入任何存储（包括 `storage.session`），也绝不发给 background。关闭 popup 就销毁它——这*就是*上锁。没有“保持解锁 N 分钟”，没有定时器，不用 `idle`。锁定时的访问记录走公钥收件箱：后台只持有收件箱的**公钥**（`stamp`），只能把记录加密后追加到 `tray`、不能解密；私钥在加密载荷里，popup 解锁时才解开（见 `packages/core/src/crypto/tray.ts`）。
 - **磁盘上不能有明文。** 不要把编辑草稿或其他解密后的数据持久化到存储里。
-- **旁人可能看到的地方一律用中性措辞。** manifest 的 name/description/title/命令描述绝不能含 private、hide、secret、隐私、隐藏、私密之类的词——`apps/extension/tools/check-manifest-words.mjs` 在 `lint` 里强制检查。存储键也是中性的（`shelf`、`index`、`links`、`state`、`prefs`）。
+- **旁人可能看到的地方一律用中性措辞。** manifest 的 name/description/title/命令描述绝不能含 private、hide、secret、隐私、隐藏、私密之类的词——`apps/extension/tools/check-manifest-words.mjs` 在 `lint` 里强制检查。存储键也是中性的（`shelf`、`index`、`links`、`state`、`prefs`、`stamp`、`tray`，以及托盘的分页 `tray.<n>`）。
 - 属于用户的决定（界面风格、默认值、体验取舍），列出选项问用户，不要自行假设。
 - PR 标题和正文用简体中文（代码标识符、路径、命令保持原样）。
 

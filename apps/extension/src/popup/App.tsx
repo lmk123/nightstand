@@ -1,59 +1,65 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {
-  activeEntries,
+  addBookmark,
+  addRule,
   changePassphrase,
-  entrySiteHosts,
+  clearHistory,
+  coverageOf,
   hostOf,
-  overlappingActiveEntries,
+  newlyProtectedRules,
   recordOpen,
-  removeEntry,
-  addEntry,
-  replaceEntry,
-  resumeWidensScope,
+  removeBookmark,
+  removeHistoryItem,
+  removeRule,
+  replaceBookmark,
   rotateRecoveryCode,
-  setEntryIcons,
-  setEntryPaused,
+  ruleKey,
+  setPausedFor,
+  setRulePaused,
   updateSettings,
-  widensScope,
+  type Bookmark,
+  type BookmarkInput,
   type DecoyConfig,
-  type EntryInput,
+  type Rule,
   type StoredVault,
-  type VaultData,
-  type VaultEntry
+  type VaultData
 } from '@nightstand/core'
-import {removeBookmarksFor} from '@/platform/bookmarks'
-import {findMissingIcons, withIcon} from '@/platform/favicon'
-import {listText, t} from '@/platform/i18n'
-import {isPopupNotice, sendToBackground} from '@/platform/messages'
+import {withIcon} from '@/platform/favicon'
+import {t} from '@/platform/i18n'
+import {isPopupNotice} from '@/platform/messages'
 import {loadLinks, loadShelf} from '@/platform/storage'
 import {getActiveTab, openUrl} from '@/platform/tabs'
 import {SaveCheck} from './components/SaveCheck'
 import {SettingsLink, SettingsLinks} from './components/SettingsLink'
 import {useOpenHelp} from './help'
-import {commit, commitStored, openSession, syncIndex, type Session, type UnlockResult} from './session'
-import {entryTitle} from './title'
+import {applyProtection, finishProtection, gatherProtection, type Protection} from './protect'
+import {catchUpOnUnlock, commit, commitStored, dropTrayVisits, openSession, syncIndex, type Session, type UnlockResult} from './session'
 import {Backup} from './views/Backup'
+import {BookmarkForm} from './views/BookmarkForm'
 import {BookmarkImport} from './views/BookmarkImport'
 import {Decoy} from './views/Decoy'
 import {DecoySettings} from './views/DecoySettings'
-import {EntryForm} from './views/EntryForm'
 import {NewPassphrase} from './views/NewPassphrase'
 import {Onboarding} from './views/Onboarding'
 import {RecoveryCode} from './views/RecoveryCode'
+import {RuleForm} from './views/RuleForm'
 import {Settings} from './views/Settings'
-import {VaultList} from './views/VaultList'
+import {Sites} from './views/Sites'
+import {VaultList, type VaultTab} from './views/VaultList'
+
+/** A notice shown above a list: after a save, or when one failed. */
+type ListNotice = 'saveCheck' | 'saveFailed'
 
 type View =
   | {name: 'loading'}
   | {name: 'onboarding'}
   | {name: 'locked'}
   | {name: 'decoySettings'}
-  /**
-   * `paused`: entries paused while the list showed (newest first) that other
-   * active entries still partly cover, for the overlap notice.
-   */
-  | {name: 'vault'; notice?: 'unsupportedTab' | 'saveCheck' | 'saveFailed'; paused?: string[]}
-  | {name: 'entry'; editing?: VaultEntry; prefill?: EntryInput}
+  | {name: 'vault'; tab: VaultTab; notice?: ListNotice | 'unsupportedTab'}
+  /** `back`: the tab to return to. */
+  | {name: 'bookmark'; editing?: Bookmark; prefill?: BookmarkInput; back: VaultTab}
+  | {name: 'sites'; notice?: ListNotice}
+  | {name: 'rule'}
   | {name: 'settings'}
   | {name: 'resetPassphrase'}
   | {name: 'changePassphrase'}
@@ -68,28 +74,6 @@ interface Boot {
   links: DecoyConfig
 }
 
-/** Asks the background to delete existing history for these entries' sites / URLs / extra hosts. */
-function purgeFor(...entries: VaultEntry[]) {
-  const hosts: string[] = []
-  const urls: string[] = []
-  for (const entry of entries) {
-    if (entry.matchMode === 'exact') urls.push(entry.url)
-    hosts.push(...entrySiteHosts(entry))
-  }
-  if (hosts.length || urls.length) sendToBackground({type: 'purge', hosts, urls}).catch(console.error)
-}
-
-/**
- * Wipes what newly protected entries left behind: their history (in the
- * background) and their bookmarks, which would keep them in address-bar
- * suggestions.
- */
-async function protect(entries: readonly VaultEntry[]) {
-  if (entries.length === 0) return
-  purgeFor(...entries)
-  await removeBookmarksFor(entries).catch(console.error)
-}
-
 /**
  * Show the address-bar check: something is newly protected (`protectsNew`)
  * and the user hasn't opted out. Cleaning has missed suggestions before
@@ -99,17 +83,15 @@ function wantsSaveCheck(protectsNew: boolean, data: VaultData): boolean {
   return protectsNew && data.settings.skipSaveCheck !== true
 }
 
-/**
- * The active entries that still cover part of the paused entries `ids`, once
- * each. A resumed entry (or one no longer in the vault) adds none.
- */
-function overlapping(data: VaultData, ids: readonly string[]): VaultEntry[] {
-  const found = new Map<string, VaultEntry>()
-  for (const id of ids) {
-    if (data.entries.find((e) => e.id === id)?.paused !== true) continue
-    for (const e of overlappingActiveEntries(data.entries, id)) found.set(e.id, e)
+function Notice({kind, onDismissCheck}: {kind: ListNotice | undefined; onDismissCheck: (skipFromNow: boolean) => void}) {
+  if (kind === 'saveFailed') {
+    return (
+      <p role="alert" className="text-destructive mx-3 mb-2 text-xs">
+        {t('errSaveFailed')}
+      </p>
+    )
   }
-  return [...found.values()]
+  return kind === 'saveCheck' ? <SaveCheck onDismiss={onDismissCheck} /> : null
 }
 
 export default function App() {
@@ -172,26 +154,22 @@ export default function App() {
       setBoot((b) => (b ? {...b, loadError: true} : b))
       return
     }
-    // Entries saved without an icon may have one cached by now (a visit
-    // since). Done before the list shows, so no edit can race this commit.
-    const icons = await findMissingIcons(opened.data.entries)
-    if (icons.size > 0) {
+    // Visits from the tray, missing icons, the tray key, the match table:
+    // all before the list shows, so no edit can race this commit.
+    try {
+      opened = await catchUpOnUnlock(opened)
+    } catch (error) {
+      // It threw before writing anything (see `catchUpOnUnlock`), so `opened` is still what is stored.
+      console.error(error)
       try {
-        opened = await commit(opened, setEntryIcons(opened.data, icons))
-        setBoot((b) => (b ? {...b, stored: opened.stored} : b))
-      } catch (error) {
-        console.error(error)
+        opened = await syncIndex(opened)
+      } catch (err) {
+        console.error(err)
       }
     }
-    // The background cleans with the stored match table and can't rebuild it
-    // while locked: fix one that is missing, unreadable or out of date now.
-    try {
-      opened = await syncIndex(opened)
-    } catch (error) {
-      console.error(error)
-    }
     setSession(opened)
-    setView(result.via === 'recovery' ? {name: 'resetPassphrase'} : {name: 'vault'})
+    setBoot((b) => (b ? {...b, stored: opened.stored} : b))
+    setView(result.via === 'recovery' ? {name: 'resetPassphrase'} : {name: 'vault', tab: 'bookmarks'})
   }
 
   /**
@@ -221,11 +199,32 @@ export default function App() {
     return enqueue((current) => commit(current, change(current.data)))
   }
 
-  async function openEntry(entry: VaultEntry) {
+  /**
+   * Commits `change` and protects what it newly protects (see `protect.ts`):
+   * the browser's history and bookmarks for those rules move into the vault
+   * in the same commit, then go from the browser. `moveBookmarks` false
+   * leaves browser bookmarks alone. Null when the vault was locked meanwhile.
+   */
+  async function saveProtecting(
+    change: (data: VaultData) => VaultData,
+    moveBookmarks = true
+  ): Promise<{saved: Session; protection: Protection} | null> {
+    const current = sessionRef.current
+    if (!current) return null
+    const changed = change(current.data)
+    const rules = newlyProtectedRules(current.data.rules, changed.rules)
+    const protection = await gatherProtection(rules, changed.bookmarks, moveBookmarks)
+    const saved = await update((data) => applyProtection(change(data), protection))
+    if (!saved) return null
+    await finishProtection(protection)
+    return {saved, protection}
+  }
+
+  async function openBookmark(bookmark: Bookmark) {
     if (!session) return
     // Only bookkeeping: failing to record it must not keep the site from opening.
-    await update((data) => recordOpen(data, entry.id, Date.now())).catch(console.error)
-    await openUrl(entry.url)
+    await update((data) => recordOpen(data, bookmark.id, Date.now())).catch(console.error)
+    await openUrl(bookmark.url)
     window.close()
   }
 
@@ -238,47 +237,61 @@ export default function App() {
   }
 
   /**
-   * Pausing only takes the entry out of the match table. Resuming protects it
-   * again like a save: the history and bookmarks gathered while it was paused
-   * are wiped (the button says so), after capturing an icon if it still has
-   * none, and the address-bar check follows if nothing else already covered it.
+   * Pausing only takes rules out of the match table. Resuming protects them
+   * again like a new rule: what the browser gathered while paused moves into
+   * the vault and is deleted (the button says so), icons cached for its
+   * bookmarks meanwhile are kept first (see `gatherProtection`), and the address-bar check
+   * follows if that protects anything new. Resolves to whether to show it.
    */
-  async function togglePause(entry: VaultEntry) {
-    const resuming = entry.paused === true
-    let saved: Session | null
-    if (resuming) {
-      const withCached = await withIcon(entry)
-      saved = await update((data) =>
-        setEntryPaused(withCached.icon ? setEntryIcons(data, new Map([[entry.id, withCached.icon]])) : data, entry.id, false)
-      )
-      if (!saved) return
-      await protect([withCached])
-    } else {
-      saved = await update((data) => setEntryPaused(data, entry.id, true))
-      if (!saved) return
+  async function setPaused(change: (data: VaultData) => VaultData, resuming: boolean): Promise<boolean> {
+    if (!resuming) {
+      await update(change)
+      return false
     }
-    const {data} = saved
-    // Only if the list is still showing: don't pull the user out of another view.
-    setView((current) => {
-      if (current.name !== 'vault') return current
-      // Other entries still covering part of a paused one keep covering and
-      // cleaning that part: the notice says which, as the pause button
-      // promises otherwise. Each pause's notice lasts while it still holds.
-      const ids = resuming ? (current.paused ?? []) : [entry.id, ...(current.paused ?? []).filter((id) => id !== entry.id)]
-      const paused = ids.filter((id) => overlapping(data, [id]).length > 0)
-      // A pending address-bar check stays until dismissed.
-      const check = current.notice === 'saveCheck' || (resuming && wantsSaveCheck(resumeWidensScope(data.entries, entry.id), data))
-      return check ? {name: 'vault', notice: 'saveCheck', paused} : {name: 'vault', paused}
-    })
+    const result = await saveProtecting(change)
+    return result !== null && wantsSaveCheck(result.protection.rules.length > 0, result.saved.data)
+  }
+
+  /** Pauses (or resumes) every rule covering a bookmark: its whole site, with every bookmark on it. */
+  function toggleBookmarkPause(bookmark: Bookmark) {
+    const resuming = session !== null && coverageOf(session.data.rules, bookmark.url) === 'paused'
+    setPaused((data) => setPausedFor(data, bookmark.url, !resuming), resuming).then(
+      (check) => {
+        // Only if the list is still showing: don't pull the user out of another view. A pending check stays.
+        setView((current) => (current.name === 'vault' && check ? {...current, notice: 'saveCheck'} : current))
+      },
+      (error: unknown) => {
+        console.error(error)
+        // Not written: the row still shows its old state, and this says why.
+        setView((current) => (current.name === 'vault' ? {...current, notice: 'saveFailed'} : current))
+      }
+    )
+  }
+
+  function toggleRulePause(rule: Rule) {
+    const resuming = rule.paused === true
+    setPaused((data) => setRulePaused(data, ruleKey(rule), !resuming), resuming).then(
+      (check) => setView((current) => (current.name === 'sites' && check ? {...current, notice: 'saveCheck'} : current)),
+      (error: unknown) => {
+        console.error(error)
+        setView((current) => (current.name === 'sites' ? {...current, notice: 'saveFailed'} : current))
+      }
+    )
   }
 
   async function addCurrentTab() {
     const tab = await getActiveTab()
     if (!tab || !hostOf(tab.url)) {
-      setView({name: 'vault', notice: 'unsupportedTab'})
+      setView({name: 'vault', tab: 'bookmarks', notice: 'unsupportedTab'})
       return
     }
-    setView({name: 'entry', prefill: {url: tab.url, title: tab.title}})
+    setView({name: 'bookmark', prefill: {url: tab.url, title: tab.title}, back: 'bookmarks'})
+  }
+
+  /** Dismisses the address-bar check on a list, remembering "don't show again". */
+  async function dismissCheck(skipFromNow: boolean) {
+    if (skipFromNow) await update((data) => updateSettings(data, {skipSaveCheck: true}))
+    setView((current) => (current.name === 'vault' || current.name === 'sites' ? {...current, notice: undefined} : current))
   }
 
   if (view.name === 'loading' || !boot) return null
@@ -289,7 +302,7 @@ export default function App() {
         onDone={(created) => {
           setSession(created)
           setBoot({stored: created.stored, loadError: false, links: boot.links})
-          setView({name: 'vault'})
+          setView({name: 'vault', tab: 'bookmarks'})
         }}
       />
     )
@@ -318,80 +331,100 @@ export default function App() {
   }
 
   switch (view.name) {
-    case 'vault': {
-      // As the vault stands now, so renamed or resumed entries show as they are.
-      const overlapTitles = overlapping(session.data, view.paused ?? []).map(entryTitle)
+    case 'vault':
       return (
         <VaultList
-          entries={session.data.entries}
+          data={session.data}
+          tab={view.tab}
+          onTab={(tab) => setView({name: 'vault', tab})}
           notice={
             view.notice === 'unsupportedTab' ? (
               <p role="status" className="bg-accent text-accent-foreground mx-3 mb-2 rounded-[10px] p-3 text-xs">
                 {t('currentTabUnsupported')}
               </p>
-            ) : view.notice === 'saveFailed' ? (
-              <p role="alert" className="text-destructive mx-3 mb-2 text-xs">
-                {t('errSaveFailed')}
-              </p>
-            ) : view.notice === 'saveCheck' ? (
-              <SaveCheck
-                onDismiss={async (skipFromNow) => {
-                  if (skipFromNow) await update((data) => updateSettings(data, {skipSaveCheck: true}))
-                  // An overlap notice that still holds shows again.
-                  setView((current) => (current.name === 'vault' ? {name: 'vault', paused: current.paused} : current))
-                }}
-              />
-            ) : overlapTitles.length > 0 ? (
-              <p role="status" className="bg-accent text-accent-foreground mx-3 mb-2 rounded-[10px] p-3 text-xs">
-                {t('pauseOverlap', listText(overlapTitles))}
-              </p>
-            ) : undefined
+            ) : (
+              <Notice kind={view.notice} onDismissCheck={(skip) => void dismissCheck(skip).catch(console.error)} />
+            )
           }
           skipCoverNotice={session.data.settings.skipCoverNotice === true}
           onSkipCoverNotice={(skip) => update((data) => updateSettings(data, {skipCoverNotice: skip})).then(() => undefined, console.error)}
-          onOpen={openEntry}
-          onEdit={(entry) => setView({name: 'entry', editing: entry})}
-          onTogglePause={(entry) =>
-            void togglePause(entry).catch((error) => {
-              console.error(error)
-              // Not written: the row still shows its old state, and this says why.
-              setView((current) => (current.name === 'vault' ? {...current, notice: 'saveFailed'} : current))
-            })
+          onOpenBookmark={openBookmark}
+          onEditBookmark={(bookmark) => setView({name: 'bookmark', editing: bookmark, back: 'bookmarks'})}
+          onTogglePause={toggleBookmarkPause}
+          onOpenHistory={async (item) => {
+            await openUrl(item.url)
+            window.close()
+          }}
+          onBookmarkHistory={(item) => setView({name: 'bookmark', prefill: {url: item.url, title: item.title}, back: 'history'})}
+          onDeleteHistory={(item) =>
+            void update((data) => removeHistoryItem(data, item.url))
+              .then((saved) => saved && dropTrayVisits(saved.data, item.url))
+              .catch(console.error)
           }
+          onClearHistory={async () => {
+            const saved = await update(clearHistory)
+            // Deleted either way: a record left in the tray only comes back with the next unlock.
+            if (saved) await dropTrayVisits(saved.data, null).catch(console.error)
+          }}
           onAddCurrent={addCurrentTab}
-          onAddManual={() => setView({name: 'entry'})}
+          onAddManual={() => setView({name: 'bookmark', back: 'bookmarks'})}
           onSettings={() => setView({name: 'settings'})}
           onLock={lock}
         />
       )
-    }
-    case 'entry':
+    case 'bookmark': {
+      const {editing, back} = view
       return (
-        <EntryForm
-          entries={session.data.entries}
-          editing={view.editing}
+        <BookmarkForm
+          data={session.data}
+          editing={editing}
           prefill={view.prefill}
           skipNotice={session.data.settings.skipSaveNotice === true}
-          onCancel={() => setView({name: 'vault'})}
-          onSave={async (saved, isNew, skipNoticeFromNow) => {
-            // Before the purge below: Chrome drops a site's cached icon with its history.
-            const entry = await withIcon(saved)
-            const savedSession = await update((data) => {
-              const next = isNew ? addEntry(data, entry) : replaceEntry(data, entry)
+          onCancel={() => setView({name: 'vault', tab: back})}
+          onSave={async (bookmark, rule, skipNoticeFromNow) => {
+            // Before the purge: Chrome drops a site's cached icon with its history.
+            const saved = await withIcon(bookmark)
+            const result = await saveProtecting((data) => {
+              let next = editing ? replaceBookmark(data, saved) : addBookmark(data, saved)
+              if (rule) next = addRule(next, rule)
               return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
             })
-            if (!savedSession) return
-            // As saved: `replaceEntry` keeps a pause or resume that landed while the form was open.
-            const stored = savedSession.data.entries.find((e) => e.id === entry.id) ?? entry
-            // An edited paused entry stays paused and protects nothing yet:
-            // resuming it cleans and asks for the check instead.
-            if (stored.paused) return setView({name: 'vault'})
-            await protect([stored])
-            setView(wantsSaveCheck(widensScope(view.editing, stored), savedSession.data) ? {name: 'vault', notice: 'saveCheck'} : {name: 'vault'})
+            if (!result) return
+            const check = wantsSaveCheck(result.protection.rules.length > 0, result.saved.data)
+            setView({name: 'vault', tab: 'bookmarks', notice: check ? 'saveCheck' : undefined})
           }}
-          onDelete={async (entry) => {
-            await update((data) => removeEntry(data, entry.id))
-            setView({name: 'vault'})
+          onDelete={async (bookmark) => {
+            await update((data) => removeBookmark(data, bookmark.id))
+            setView({name: 'vault', tab: back})
+          }}
+        />
+      )
+    }
+    case 'sites':
+      return (
+        <Sites
+          data={session.data}
+          notice={view.notice && <Notice kind={view.notice} onDismissCheck={(skip) => void dismissCheck(skip).catch(console.error)} />}
+          onBack={() => setView({name: 'settings'})}
+          onAdd={() => setView({name: 'rule'})}
+          onTogglePause={toggleRulePause}
+          onDelete={async (rule) => void (await update((data) => removeRule(data, ruleKey(rule))))}
+        />
+      )
+    case 'rule':
+      return (
+        <RuleForm
+          data={session.data}
+          skipNotice={session.data.settings.skipSaveNotice === true}
+          onCancel={() => setView({name: 'sites'})}
+          onSave={async (rule, skipNoticeFromNow) => {
+            const result = await saveProtecting((data) => {
+              const next = addRule(data, rule)
+              return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
+            })
+            if (!result) return
+            const check = wantsSaveCheck(result.protection.rules.length > 0, result.saved.data)
+            setView({name: 'sites', notice: check ? 'saveCheck' : undefined})
           }}
         />
       )
@@ -400,9 +433,10 @@ export default function App() {
         <Settings
           settings={session.data.settings}
           onChange={async (patch) => void (await update((data) => updateSettings(data, patch)))}
-          onBack={() => setView({name: 'vault'})}
+          onBack={() => setView({name: 'vault', tab: 'bookmarks'})}
         >
           <SettingsLinks>
+            <SettingsLink onClick={() => setView({name: 'sites'})}>{t('sitesTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'bookmarkImport'})}>{t('bmImportTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'backup'})}>{t('backupTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'changePassphrase'})}>{t('changePassTitle')}</SettingsLink>
@@ -443,10 +477,10 @@ export default function App() {
         <Backup
           session={session}
           onBack={() => setView({name: 'settings'})}
+          // Merged against this screen's data; nothing else changes the vault meanwhile.
           onImported={async (merged) => {
-            // Merged against this screen's data; nothing else changes the vault meanwhile.
-            await update((data) => ({...data, entries: merged.entries}))
-            await protect(activeEntries(merged.changed))
+            const result = await saveProtecting(() => merged.data)
+            return {history: result?.protection.visits.length ?? 0, bookmarks: result?.protection.browserIds.length ?? 0}
           }}
         />
       )
@@ -455,12 +489,9 @@ export default function App() {
         <BookmarkImport
           data={session.data}
           onBack={() => setView({name: 'settings'})}
-          onImport={async (next, added) => {
-            // Built from this screen's data; nothing else changes the vault meanwhile.
-            await update(() => next)
-            // Bookmarks are left alone: the screen has its own "delete originals" choice.
-            purgeFor(...added)
-          }}
+          // Built from this screen's data; nothing else changes the vault meanwhile. Browser
+          // bookmarks are left alone: the screen has its own "delete originals" choice.
+          onImport={async (next) => void (await saveProtecting(() => next, false))}
         />
       )
     case 'resetPassphrase':
@@ -469,7 +500,7 @@ export default function App() {
           title={t('resetPassTitle')}
           hint={t('resetPassHint')}
           onSubmit={async (passphrase) => {
-            if (await setPassphrase(passphrase)) setView({name: 'vault'})
+            if (await setPassphrase(passphrase)) setView({name: 'vault', tab: 'bookmarks'})
           }}
         />
       )

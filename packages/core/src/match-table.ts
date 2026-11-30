@@ -2,9 +2,9 @@
  * The plaintext match table the background uses to clean history while the
  * vault is locked.
  *
- * It stores SHA-256(salt ‖ kind ‖ value) for every protected host (`site`:
- * the host of each `site` entry and every entry's extra hosts)
- * and every protected exact URL (`exact`), with a random per-device salt.
+ * It stores SHA-256(salt ‖ kind ‖ value) for the host of every active `site`
+ * rule (`site`) and the address of every active `exact` rule (`exact`), with
+ * a random per-device salt.
  *
  * Honest limits: this only keeps the list from being readable at a glance by
  * someone browsing extension storage. Anyone who can read the table and the
@@ -13,7 +13,7 @@
  */
 import {CoreError} from './errors.ts'
 import {isRecord, isString, isStringArray} from './guards.ts'
-import {entrySiteHosts, type EntryScope} from './model.ts'
+import type {Rule} from './rules.ts'
 import {base64ToBytes, bytesToBase64, bytesToHex, concatBytes, randomBytes, utf8Encode, type Bytes} from './crypto/encoding.ts'
 import {exactCandidates, hostCandidates, normalizeExactUrl, parseHttpUrl, normalizeHost} from './url.ts'
 
@@ -42,21 +42,19 @@ export async function hashMatchValue(salt: string, kind: MatchKind, value: strin
 }
 
 /**
- * Builds the table from vault entries; paused ones are left out. Pass the
+ * Builds the table from the vault's rules; paused ones are left out. Pass the
  * existing salt to keep it stable across rebuilds.
  */
-export async function buildMatchTable(
-  entries: readonly (EntryScope & {paused?: boolean})[],
-  salt: string = newMatchSalt()
-): Promise<MatchTable> {
+export async function buildMatchTable(rules: readonly Rule[], salt: string = newMatchSalt()): Promise<MatchTable> {
   const saltBytes = base64ToBytes(salt)
   const site = new Set<string>()
   const exact = new Set<string>()
-  for (const entry of entries) {
-    if (entry.paused) continue
-    for (const host of entrySiteHosts(entry)) site.add(await hashWith(saltBytes, 'site', host))
-    if (entry.matchMode === 'exact') {
-      const url = normalizeExactUrl(entry.url)
+  for (const rule of rules) {
+    if (rule.paused) continue
+    if (rule.mode === 'site') {
+      site.add(await hashWith(saltBytes, 'site', rule.host))
+    } else {
+      const url = normalizeExactUrl(rule.url)
       if (url) exact.add(await hashWith(saltBytes, 'exact', url))
     }
   }
@@ -64,9 +62,9 @@ export async function buildMatchTable(
 }
 
 export interface UrlMatcher {
-  /** True when the URL is protected by a `site` or `exact` entry. */
+  /** True when the URL is protected by a `site` or `exact` rule. */
   matches(url: string): Promise<boolean>
-  /** True when the host (or a parent domain) is protected by a `site` entry. */
+  /** True when the host (or a parent domain) is protected by a `site` rule. */
   matchesHost(host: string): Promise<boolean>
   readonly isEmpty: boolean
 }

@@ -7,11 +7,24 @@ import {
   newMatchSalt,
   parseMatchTable,
   sameMatchTable,
-  isCoreError
+  createRule,
+  isCoreError,
+  type Rule
 } from '../src/index.ts'
 
-async function matcherFor(entries: {url: string; matchMode: 'site' | 'exact'}[]) {
-  return createMatcher(await buildMatchTable(entries))
+type Spec = {url: string; matchMode: 'site' | 'exact'; paused?: boolean}
+
+function toRule(spec: Spec): Rule {
+  const rule = createRule(spec.url, spec.matchMode, 0)
+  return spec.paused ? {...rule, paused: true} : rule
+}
+
+function build(specs: Spec[], salt?: string) {
+  return buildMatchTable(specs.map(toRule), salt)
+}
+
+async function matcherFor(specs: Spec[]) {
+  return createMatcher(await build(specs))
 }
 
 describe('site matching', () => {
@@ -99,7 +112,7 @@ describe('exact matching', () => {
 
 describe('table', () => {
   it('stores only salted hashes, sorted and de-duplicated', async () => {
-    const table = await buildMatchTable([
+    const table = await build([
       {url: 'https://example.com/', matchMode: 'site'},
       {url: 'https://www.example.com/other', matchMode: 'site'},
       {url: 'https://example.org/a', matchMode: 'exact'}
@@ -109,9 +122,9 @@ describe('table', () => {
     expect(JSON.stringify(table)).not.toContain('example')
     expect(table.site[0]).toMatch(/^[0-9a-f]{64}$/)
   })
-  it('leaves paused entries out', async () => {
-    const table = await buildMatchTable([
-      {url: 'https://example.com/', matchMode: 'site', extraHosts: ['cdn.example.net'], paused: true},
+  it('leaves paused rules out', async () => {
+    const table = await build([
+      {url: 'https://example.com/', matchMode: 'site', paused: true},
       {url: 'https://example.org/a', matchMode: 'exact', paused: true},
       {url: 'https://example.info/', matchMode: 'site'}
     ])
@@ -119,31 +132,25 @@ describe('table', () => {
     expect(table.exact).toHaveLength(0)
     const m = createMatcher(table)
     expect(await m.matches('https://example.com/')).toBe(false)
-    expect(await m.matches('https://cdn.example.net/x')).toBe(false)
     expect(await m.matches('https://example.org/a')).toBe(false)
     expect(await m.matches('https://example.info/')).toBe(true)
   })
-  it('hashes extra hosts as site hosts, for exact entries too', async () => {
-    const table = await buildMatchTable([
-      {url: 'https://example.com/', matchMode: 'site', extraHosts: ['twimg.com', 'example.com']},
-      {url: 'https://example.org/a', matchMode: 'exact', extraHosts: ['pay.example.net']}
-    ])
-    expect(table.site).toHaveLength(3)
+  it('hashes a host-only rule like any site rule', async () => {
+    const table = await buildMatchTable([createRule('*.twimg.com', 'site', 0), createRule('https://example.org/a', 'exact', 0)])
+    expect(table.site).toHaveLength(1)
     expect(table.exact).toHaveLength(1)
     expect(JSON.stringify(table)).not.toMatch(/example|twimg/)
     const m = createMatcher(table)
     expect(await m.matches('https://video.twimg.com/v.mp4')).toBe(true)
-    expect(await m.matches('https://pay.example.net/checkout')).toBe(true)
-    expect(await m.matches('https://example.net/')).toBe(false)
     expect(await m.matches('https://example.org/a')).toBe(true)
     expect(await m.matches('https://example.org/b')).toBe(false)
   })
   it('different salts give different hashes; same salt is stable', async () => {
-    const entries = [{url: 'https://example.com/', matchMode: 'site' as const}]
+    const specs: Spec[] = [{url: 'https://example.com/', matchMode: 'site'}]
     const salt = newMatchSalt()
-    const a = await buildMatchTable(entries, salt)
-    const b = await buildMatchTable(entries, salt)
-    const c = await buildMatchTable(entries)
+    const a = await build(specs, salt)
+    const b = await build(specs, salt)
+    const c = await build(specs)
     expect(a.site).toEqual(b.site)
     expect(c.site).not.toEqual(a.site)
   })
@@ -153,7 +160,7 @@ describe('table', () => {
     expect(await m.matches('https://example.com/')).toBe(false)
   })
   it('parseMatchTable round-trips and rejects garbage', async () => {
-    const table = await buildMatchTable([{url: 'https://example.com/', matchMode: 'site'}])
+    const table = await build([{url: 'https://example.com/', matchMode: 'site'}])
     expect(parseMatchTable(JSON.parse(JSON.stringify(table)))).toEqual(table)
     for (const bad of [
       null,
@@ -174,11 +181,11 @@ describe('table', () => {
   })
   it('sameMatchTable compares salt and hashes', async () => {
     const salt = newMatchSalt()
-    const a = await buildMatchTable([{url: 'https://example.com/', matchMode: 'site'}], salt)
-    const b = await buildMatchTable([{url: 'https://www.example.com/x', matchMode: 'site'}], salt)
+    const a = await build([{url: 'https://example.com/', matchMode: 'site'}], salt)
+    const b = await build([{url: 'https://www.example.com/x', matchMode: 'site'}], salt)
     expect(sameMatchTable(a, b)).toBe(true)
-    expect(sameMatchTable(a, await buildMatchTable([{url: 'https://example.org/', matchMode: 'site'}], salt))).toBe(false)
-    expect(sameMatchTable(a, await buildMatchTable([{url: 'https://example.com/', matchMode: 'site'}]))).toBe(false)
+    expect(sameMatchTable(a, await build([{url: 'https://example.org/', matchMode: 'site'}], salt))).toBe(false)
+    expect(sameMatchTable(a, await build([{url: 'https://example.com/', matchMode: 'site'}]))).toBe(false)
     expect(sameMatchTable(a, emptyMatchTable(salt))).toBe(false)
   })
 })

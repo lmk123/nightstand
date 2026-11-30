@@ -1,24 +1,32 @@
 import {describe, expect, it} from 'vitest'
 import {
+  addBookmark,
+  addRule,
+  addVisits,
   createBackup,
-  createEntry,
+  createBookmark,
+  createRule,
   createVault,
   emptyVaultData,
+  generateTrayKey,
   isCoreError,
-  mergeEntries,
+  mergeVault,
   openBackup,
   parseBackup,
+  ruleKey,
   serializeBackup,
   toPlaintextExport,
-  addEntry,
-  type VaultEntry
+  type Bookmark,
+  type Rule,
+  type VaultData,
+  type Visit
 } from '../src/index.ts'
 
 const FAST = {iterations: 1_000}
 
 describe('backup files', () => {
   it('round-trip and open with the passphrase or the recovery code', async () => {
-    const data = addEntry(emptyVaultData(), createEntry({url: 'example.com'}, 1, 'e1'))
+    const data = addBookmark(addRule(emptyVaultData(), createRule('example.com', 'site', 1)), createBookmark({url: 'example.com'}, 1, 'e1'))
     const {stored, recoveryCode} = await createVault('lantern', data, FAST)
     const text = serializeBackup(createBackup(stored, 42))
     expect(text).not.toContain('example')
@@ -51,128 +59,67 @@ describe('backup files', () => {
   })
 })
 
-describe('mergeEntries', () => {
-  const base = (id: string, url: string, extra: Partial<VaultEntry> = {}): VaultEntry => ({
-    ...createEntry({url}, 100, id),
-    ...extra
+describe('mergeVault', () => {
+  const NOW = 1_700_000_000_000
+  const ICON = 'data:image/png;base64,iVBORw0KGgo='
+  const bm = (id: string, url: string, extra: Partial<Bookmark> = {}): Bookmark => ({...createBookmark({url}, 100, id), ...extra})
+  const vault = (rules: Rule[], bookmarks: Bookmark[] = [], visits: Visit[] = []): VaultData =>
+    addVisits({...emptyVaultData(), rules, bookmarks}, visits, NOW)
+  const site = (host: string, paused = false): Rule => ({mode: 'site', host, createdAt: 1, ...(paused ? {paused: true as const} : {})})
+
+  it('unions rules: shared ones stay paused only if both copies are; new ones keep their pause', () => {
+    const current = vault([site('a.test', true), site('b.test', true), site('c.test')])
+    const incoming = vault([site('a.test'), site('b.test', true), site('d.test', true), site('e.test'), site('x.c.test')])
+    const result = mergeVault(current, incoming, NOW)
+    expect(result.data.rules).toEqual([site('a.test'), site('b.test', true), site('c.test'), site('d.test', true), site('e.test')])
+    // x.c.test is left out: the active c.test already covers it.
+    expect(result.rules.added).toBe(2)
+    expect(result.newlyProtected.map(ruleKey)).toEqual(['site:a.test', 'site:e.test'])
   })
 
-  it('adds new entries, keeps current ones, de-duplicates by normalized identity', () => {
-    const current = [base('a', 'https://example.com/')]
-    const incoming = [base('x', 'https://www.EXAMPLE.com/other'), base('y', 'https://example.org/')]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries.map((e) => e.id)).toEqual(['a', 'y'])
-    expect(result).toMatchObject({added: 1, updated: 0, unchanged: 1})
-    expect(result.changed.map((e) => e.id)).toEqual(['y'])
+  it('adds new bookmarks and merges duplicates by address, keeping the current id', () => {
+    const current = vault([site('example.com')], [bm('a', 'https://example.com/', {title: 'Old', openCount: 5, icon: ICON})])
+    const incoming = vault(
+      [site('example.com')],
+      [bm('x', 'https://www.EXAMPLE.com', {title: 'New', lastOpenedAt: 500, openCount: 1}), bm('a', 'https://example.com/other')]
+    )
+    const result = mergeVault(current, incoming, NOW)
+    expect(result.data.bookmarks).toHaveLength(2)
+    expect(result.data.bookmarks[0]).toMatchObject({id: 'a', title: 'New', openCount: 5, lastOpenedAt: 500, icon: ICON})
+    // The colliding id is replaced.
+    expect(result.data.bookmarks[1]?.id).not.toBe('a')
+    expect(result.bookmarks).toEqual({added: 1, updated: 1})
+    expect(mergeVault(result.data, incoming, NOW).bookmarks).toEqual({added: 0, updated: 0})
   })
 
-  it('reports added and updated entries (not unchanged ones) as changed, in list order', () => {
-    const current = [base('a', 'https://example.com/'), base('b', 'https://example.net/', {lastOpenedAt: 900})]
-    const incoming = [
-      base('y', 'https://example.org/'),
-      base('x', 'https://example.com/', {title: 'New', lastOpenedAt: 500}),
-      base('z', 'https://example.net/', {lastOpenedAt: 200})
-    ]
-    const result = mergeEntries(current, incoming)
-    expect(result.changed.map((e) => [e.id, e.title])).toEqual([
-      ['a', 'New'],
-      ['y', '']
+  it('merges history per address and keeps the current settings and tray key', async () => {
+    const trayKey = await generateTrayKey()
+    const current = {...vault([site('example.com')], [], [{url: 'https://example.com/1', title: 'One', at: NOW - 5}]), trayKey, settings: {skipSaveCheck: true}}
+    const incoming = {
+      ...vault([site('example.com')], [], [{url: 'https://example.com/1', title: 'One', at: NOW - 1}, {url: 'https://example.com/2', title: 'Two', at: NOW - 2}]),
+      trayKey: await generateTrayKey()
+    }
+    const result = mergeVault(current, incoming, NOW)
+    expect(result.data.history.map((h) => [h.url, h.lastVisitedAt])).toEqual([
+      ['https://example.com/1', NOW - 1],
+      ['https://example.com/2', NOW - 2]
     ])
-  })
-
-  it('the more recent duplicate wins but keeps the current id and max open count', () => {
-    const current = [base('a', 'https://example.com/', {title: 'Old', openCount: 5})]
-    const incoming = [base('x', 'https://example.com/', {title: 'New', lastOpenedAt: 500, openCount: 1})]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries).toHaveLength(1)
-    expect(result.entries[0]).toMatchObject({id: 'a', title: 'New', openCount: 5, lastOpenedAt: 500})
-    expect(result.updated).toBe(1)
-  })
-
-  it('a duplicate stays paused only when both copies are', () => {
-    const paused = {paused: true} as const
-    // Newer paused copy over an active one: stays active.
-    const activeWins = mergeEntries([base('a', 'https://example.com/')], [base('x', 'https://example.com/', {...paused, title: 'New', lastOpenedAt: 500})])
-    expect(activeWins.entries[0]).toMatchObject({title: 'New'})
-    expect(activeWins.entries[0]).not.toHaveProperty('paused')
-    // Newer active copy over a paused one: resumes.
-    const resumed = mergeEntries([base('a', 'https://example.com/', paused)], [base('x', 'https://example.com/', {lastOpenedAt: 500})])
-    expect(resumed.entries[0]).not.toHaveProperty('paused')
-    // Older active copy over a paused one: resumes too, and counts as updated.
-    const older = mergeEntries([base('a', 'https://example.com/', {...paused, lastOpenedAt: 900})], [base('x', 'https://example.com/')])
-    expect(older.entries[0]).not.toHaveProperty('paused')
-    expect(older).toMatchObject({updated: 1, unchanged: 0})
-    // Both paused: stays paused.
-    const both = mergeEntries([base('a', 'https://example.com/', paused)], [base('x', 'https://example.com/', {...paused, lastOpenedAt: 500})])
-    expect(both.entries[0]?.paused).toBe(true)
-    // A new paused entry is added paused.
-    expect(mergeEntries([], [base('y', 'https://example.org/', paused)]).entries[0]?.paused).toBe(true)
-  })
-
-  it('a newer duplicate without an icon keeps the current icon', () => {
-    const icon = 'data:image/png;base64,iVBORw0KGgo='
-    const current = [base('a', 'https://example.com/', {icon})]
-    const incoming = [base('x', 'https://example.com/', {title: 'New', lastOpenedAt: 500})]
-    expect(mergeEntries(current, incoming).entries[0]).toMatchObject({title: 'New', icon})
-    const newer = 'data:image/png;base64,AAAA'
-    const replaced = mergeEntries(current, [base('x', 'https://example.com/', {lastOpenedAt: 500, icon: newer})])
-    expect(replaced.entries[0]?.icon).toBe(newer)
-  })
-
-  it('a newer duplicate keeps the current extra hosts too', () => {
-    const current = [base('a', 'https://example.com/', {extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {lastOpenedAt: 500, extraHosts: ['pay.example.org']})]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries[0]?.extraHosts).toEqual(['cdn.example.net', 'pay.example.org'])
-    expect(result.updated).toBe(1)
-  })
-
-  it('an older duplicate still adds its extra hosts, and counts as updated', () => {
-    const current = [base('a', 'https://example.com/', {title: 'Mine', lastOpenedAt: 900, extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {title: 'Old', extraHosts: ['pay.example.org', 'cdn.example.net']})]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries[0]).toMatchObject({id: 'a', title: 'Mine', extraHosts: ['cdn.example.net', 'pay.example.org']})
-    expect(result).toMatchObject({added: 0, updated: 1, unchanged: 0})
-    expect(result.changed.map((e) => e.id)).toEqual(['a'])
-  })
-
-  it('an older duplicate with no new extra hosts is unchanged', () => {
-    const current = [base('a', 'https://example.com/', {lastOpenedAt: 900, extraHosts: ['cdn.example.net']})]
-    const incoming = [base('x', 'https://example.com/', {extraHosts: ['cdn.example.net']})]
-    expect(mergeEntries(current, incoming)).toMatchObject({updated: 0, unchanged: 1, changed: []})
-  })
-
-  it('site and exact entries for the same host are different entries', () => {
-    const current = [base('a', 'https://example.com/')]
-    const incoming = [{...base('b', 'https://example.com/'), matchMode: 'exact' as const}]
-    expect(mergeEntries(current, incoming).added).toBe(1)
-  })
-
-  it('re-ids an incoming entry whose id collides with a different current entry', () => {
-    const current = [base('same', 'https://example.com/')]
-    const incoming = [base('same', 'https://example.org/')]
-    const result = mergeEntries(current, incoming)
-    expect(result.entries).toHaveLength(2)
-    expect(new Set(result.entries.map((e) => e.id)).size).toBe(2)
-  })
-
-  it('de-duplicates within the incoming list too', () => {
-    const result = mergeEntries([], [base('1', 'https://example.com/'), base('2', 'https://www.example.com/')])
-    expect(result.entries).toHaveLength(1)
+    expect(result.history.added).toBe(1)
+    expect(result.data.trayKey).toBe(trayKey)
+    expect(result.data.settings).toEqual({skipSaveCheck: true})
   })
 })
 
 describe('plaintext export', () => {
-  it('contains the entries and a format marker', () => {
-    const data = addEntry(emptyVaultData(), createEntry({url: 'example.com'}, 1, 'e1'))
-    const parsed = JSON.parse(toPlaintextExport(data, 7))
-    expect(parsed).toMatchObject({format: 'nightstand-plaintext', version: 1, exportedAt: 7})
-    expect(parsed.entries[0].url).toBe('https://example.com/')
-  })
-  it('leaves icons out', () => {
-    const entry = {...createEntry({url: 'example.com'}, 1, 'e1'), icon: 'data:image/png;base64,iVBORw0KGgo='}
-    const parsed = JSON.parse(toPlaintextExport(addEntry(emptyVaultData(), entry), 7))
-    expect(parsed.entries[0]).not.toHaveProperty('icon')
-    expect(parsed.entries[0].id).toBe('e1')
+  it('holds rules and bookmarks without icons, history or the tray key', async () => {
+    let data = addRule(emptyVaultData(), createRule('example.com', 'site', 1))
+    data = addBookmark(data, {...createBookmark({url: 'example.com'}, 1, 'e1'), icon: 'data:image/png;base64,iVBORw0KGgo='})
+    data = {...addVisits(data, [{url: 'https://example.com/secret-page', title: 'T', at: 5}], 5), trayKey: await generateTrayKey()}
+    const text = toPlaintextExport(data, 7)
+    const parsed = JSON.parse(text)
+    expect(parsed).toMatchObject({format: 'nightstand-plaintext', version: 2, exportedAt: 7})
+    expect(parsed.rules).toEqual([{mode: 'site', host: 'example.com', createdAt: 1}])
+    expect(parsed.bookmarks).toEqual([{id: 'e1', url: 'https://example.com/', title: '', createdAt: 1, openCount: 0}])
+    expect(text).not.toMatch(/secret-page|trayKey|history|"d"/)
   })
 })

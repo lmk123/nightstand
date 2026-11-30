@@ -14,8 +14,7 @@ import {
 } from './support/chrome'
 import {DIST_CHROMIUM, hasChrome} from './support/env'
 import {
-  addEntry,
-  clearAndType,
+  addBookmark,
   clickText,
   hasText,
   onboard,
@@ -212,7 +211,7 @@ describe.skipIf(!hasChrome)('covering is off by default (Chrome)', () => {
     s = await launchChrome({serverPort: server.port})
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
+    await addBookmark(p, 'example.com')
     await p.close()
   })
   afterAll(async () => {
@@ -242,7 +241,7 @@ describe.skipIf(!hasChrome)('covering is off by default (Chrome)', () => {
     const origin = `http://localhost:${server.port}`
     const p = await openPopup(s)
     await submitUnlock(p, 'notes')
-    await addEntry(p, `localhost:${server.port}/secret`, 'exact')
+    await addBookmark(p, `localhost:${server.port}/secret`, 'exact')
     // Loaded while covering is off: the page script is injected when it turns on.
     const tab = await s.browser.newPage()
     await tab.goto(`${origin}/before`)
@@ -550,7 +549,7 @@ describe.skipIf(!hasChrome)('covering across an extension update (Chrome)', () =
     s = await launchChrome({serverPort: server.port, extension: dir})
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
+    await addBookmark(p, 'example.com')
     await p.close()
     await turnCoverOn(s)
   })
@@ -673,7 +672,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
     s = await launchChrome({serverPort: server.port})
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
+    await addBookmark(p, 'example.com')
     await p.close()
     await turnCoverOn(s)
   })
@@ -696,7 +695,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
   it('also matches on secure pages, where the page script hashes by itself', async () => {
     const p = await openPopup(s)
     await submitUnlock(p, 'notes')
-    await addEntry(p, 'localhost')
+    await addBookmark(p, 'localhost')
     await p.close()
     const page = await s.browser.newPage()
     await page.goto(`http://localhost:${server.port}/secure`)
@@ -930,7 +929,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
 
     const p = await openPopup(s)
     await submitUnlock(p, 'notes')
-    await addEntry(p, 'example.net')
+    await addBookmark(p, 'example.net')
     await p.close()
     // Added while open: left as it is until it loads again.
     await sleep(300)
@@ -945,7 +944,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
   it('covers a plain-http page that enters or leaves a protected address by the history API', async () => {
     const p = await openPopup(s)
     await submitUnlock(p, 'notes')
-    await addEntry(p, 'http://example.edu/secret', 'exact')
+    await addBookmark(p, 'http://example.edu/secret', 'exact')
     await p.close()
 
     const page = await s.browser.newPage()
@@ -983,7 +982,7 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
     const base = `http://127.0.0.1:${server.port}`
     const p = await openPopup(s)
     await submitUnlock(p, 'notes')
-    await addEntry(p, `${base}/hidden`, 'exact')
+    await addBookmark(p, `${base}/hidden`, 'exact')
     await p.close()
 
     const page = await s.browser.newPage()
@@ -1111,35 +1110,21 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
       }
     })
 
-    it('leaves the cover out when an edit protects nothing new', async () => {
-      // A bookmark under every protected site and address, so a title-only edit still gets the notice.
-      const urls = [
-        'http://example.com/bm',
-        'http://example.net/bm',
-        'http://localhost/bm',
-        'http://example.edu/secret',
-        `http://127.0.0.1:${server.port}/hidden`
-      ]
-      const ids = await s.sw.evaluate(
-        async (urls) => Promise.all(urls.map(async (url) => (await chrome.bookmarks.create({title: 'bm', url})).id)),
-        urls
-      )
+    it('asks nothing when the site is already protected', async () => {
       const p = await openPopup(s)
       try {
         await s.sw.evaluate(() => chrome.storage.local.set({prefs: {cover: true, mute: true}}))
         await submitUnlock(p, 'notes')
-        const [firstEdit] = await p.$$('button[aria-label="编辑"]')
-        if (!firstEdit) throw new Error('no 编辑 button in the list')
-        await firstEdit.click()
-        await clearAndType(p, '#title', 'Renamed')
+        await clickText(p, '手动添加')
+        await p.type('#url', 'http://www.example.com/another')
+        await waitText(p, '这个网址已受保护。')
+        expect(await p.$$('[data-slot=radio-group-item]')).toHaveLength(0)
         await clickText(p, '保存')
-        await waitText(p, '确认保存')
-        expect(await hasText(p, '1 个书签')).toBe(true)
-        expect(await hasText(p, coverMute)).toBe(false)
-        expect(await hasText(p, cover)).toBe(false)
+        await waitText(p, '添加当前页')
+        expect(await hasText(p, '确认保存')).toBe(false)
+        expect(await hasText(p, '请马上检查一下地址栏')).toBe(false)
       } finally {
         await p.close()
-        await s.sw.evaluate(async (ids) => Promise.all(ids.map((id) => chrome.bookmarks.remove(id))), ids)
       }
     })
   })
@@ -1168,7 +1153,7 @@ describe.skipIf(!hasChrome)('covering a shown page again after the idle time (Ch
     s = await launchChrome({serverPort: server.port, extension, audible: true})
     const p = await openPopup(s)
     await onboard(p, 'notes')
-    await addEntry(p, 'example.com')
+    await addBookmark(p, 'example.com')
     await p.close()
     await turnCoverOn(s)
   })

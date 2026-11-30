@@ -1,60 +1,24 @@
 import {CoreError} from './errors.ts'
 import {isFiniteNumber, isRecord, isString, isStringArray} from './guards.ts'
-import {hostCandidates, hostOf, normalizeExactUrl, normalizeHost, parseUserUrl} from './url.ts'
-
-/** `site`: the whole site including every subdomain (default). `exact`: this one address only. */
-export type MatchMode = 'site' | 'exact'
-
-export interface VaultEntry {
-  id: string
-  url: string
-  /** As the user typed it; empty means untitled (see `isUntitled`). */
-  title: string
-  matchMode: MatchMode
-  /**
-   * More hosts this entry protects besides its own URL, each with every
-   * subdomain (like a `site` entry), whatever `matchMode` is: the video CDN a
-   * site plays from, the payment page it hands off to. Normalized hosts.
-   */
-  extraHosts: string[]
-  createdAt: number
-  lastOpenedAt?: number
-  openCount: number
-  /**
-   * The site's icon, captured from the browser's local icon cache when the
-   * entry was saved (before its history, and with it the cached icon, is
-   * deleted). Absent when none was cached or the browser has no such cache;
-   * the list then shows a letter. See `isEntryIcon` for what is accepted.
-   */
-  icon?: string
-  /**
-   * Set while the user has paused this entry: it stays in the list but
-   * protects nothing (no cover, no history cleaning) until resumed, which
-   * cleans its history again like a save. Absent means active. Optional and
-   * without a payload version bump: an older build drops it, which only
-   * resumes the entry (protection widens, never narrows).
-   */
-  paused?: true
-}
-
-/** Longest icon accepted, in characters (a 32×32 PNG is a few KB). */
-export const MAX_ENTRY_ICON_LENGTH = 32_768
-
-const ENTRY_ICON_PATTERN = /^data:image\/(?:png|webp|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/
-
-/**
- * Only an inline base64 PNG / WebP / JPEG `data:` URL of bounded size: it is
- * rendered as an `<img src>`, and anything else (an `http:` URL from an
- * edited backup, say) would make the popup send a request.
- */
-export function isEntryIcon(value: unknown): value is string {
-  return isString(value) && value.length <= MAX_ENTRY_ICON_LENGTH && ENTRY_ICON_PATTERN.test(value)
-}
+import {addressKey, combineBookmarks, isSiteIcon, type Bookmark} from './bookmarks.ts'
+import {mergeVisits, pruneHistory, type HistoryItem, type Visit} from './history.ts'
+import {
+  normalizeRules,
+  ruleCoversUrl,
+  ruleKey,
+  rulesCovering,
+  setRulesPaused,
+  setRulesPausedFor,
+  type MatchMode,
+  type Rule
+} from './rules.ts'
+import {isTrayKey, type TrayKey} from './crypto/tray.ts'
+import {hostOf, isNormalizedHost, normalizeHost} from './url.ts'
 
 export interface VaultSettings {
   /**
-   * The user ticked "don't show again" on the notice shown before saving an
-   * entry (saving wipes that site's / URL's existing history). Absent means
+   * The user ticked "don't show again" on the notice shown before a save
+   * protects something new (that wipes its existing history). Absent means
    * the notice is shown. Added without a payload version bump: it is optional,
    * and builds that don't know it simply drop it (the notice comes back).
    */
@@ -76,307 +40,188 @@ export interface VaultSettings {
 /**
  * Decrypted vault payload. `version` is the payload schema version:
  * 1 — initial; 2 — entries gain `extraHosts`; 3 — entries lose `note` and
- * `tags`; 4 — entries gain an optional `icon`. Optional fields whose loss
- * on an older build only costs a preference (`skipSaveNotice`,
- * `skipSaveCheck`, `skipCoverNotice`) were added without a bump (see
+ * `tags`; 4 — entries gain an optional `icon`; 5 — entries are split into
+ * `rules` (what is protected) and `bookmarks` (what is saved), and the vault
+ * gains its own `history` and the tray key. Optional fields whose loss on an
+ * older build only costs a preference (`skipSaveNotice`, `skipSaveCheck`,
+ * `skipCoverNotice`) were added without a bump (see
  * packages/core/.claude/rules/storage/versioning.md), and so was an entry's
- * optional `paused`, whose loss only resumes the entry. Settings once had an
- * `openMode` (current tab / new tab / incognito); entries now always open in
- * a new tab. It was removed without a bump too, as that rule allows: older
- * builds read its absence as their default, a new tab, which is the current
- * behaviour. `migrateVaultData` drops it from older payloads.
+ * optional `paused` in v4. Settings once had an `openMode`; it was removed
+ * without a bump too, and `migrateVaultData` drops it from older payloads.
  */
 export interface VaultData {
-  version: 4
-  entries: VaultEntry[]
+  version: 5
+  rules: Rule[]
+  bookmarks: Bookmark[]
+  /** Newest first, pruned to `HISTORY_MAX_AGE_MS` / `HISTORY_MAX_ITEMS`. */
+  history: HistoryItem[]
   settings: VaultSettings
+  /**
+   * The private half of the tray key pair (see `crypto/tray.ts`). Absent in a
+   * payload migrated from v4 or older until the popup generates one on
+   * unlock; a malformed one is dropped the same way.
+   */
+  trayKey?: TrayKey
+  /**
+   * The ids (`trayItemId`) of the tray records the last unlock merged. The
+   * popup then asks the background to drop them; while that hasn't landed
+   * they are still in the tray, and this keeps the next unlock from merging
+   * them again (which would bring back history deleted since). Absent once
+   * the tray no longer holds any.
+   */
+  trayMerged?: string[]
 }
 
-export const VAULT_DATA_VERSION = 4
+export const VAULT_DATA_VERSION = 5
 
 export function emptyVaultData(): VaultData {
-  return {version: VAULT_DATA_VERSION, entries: [], settings: {}}
-}
-
-export interface EntryInput {
-  url: string
-  title?: string
-  matchMode?: MatchMode
-  /** Hosts or URLs as typed; see `parseExtraHosts`. */
-  extraHosts?: readonly string[]
-}
-
-export interface ParsedExtraHosts {
-  /** Normalized, de-duplicated, in input order. */
-  hosts: string[]
-  /** Pieces that are not a host or http(s) URL, as typed. */
-  invalid: string[]
-}
-
-/**
- * Splits user input (one host per line; spaces and commas also separate)
- * into normalized hosts. A full URL contributes its host, and a leading
- * `*.` is dropped since subdomains are always covered.
- */
-export function parseExtraHosts(input: string | readonly string[]): ParsedExtraHosts {
-  const pieces = (typeof input === 'string' ? [input] : input).flatMap((s) => s.split(/[\s,，、]+/))
-  const hosts = new Set<string>()
-  const invalid: string[] = []
-  for (const piece of pieces) {
-    if (!piece) continue
-    const parsed = parseUserUrl(piece.replace(/^\*\./, ''))
-    const host = parsed ? normalizeHost(parsed.hostname) : null
-    if (host) hosts.add(host)
-    else invalid.push(piece)
-  }
-  return {hosts: [...hosts], invalid}
-}
-
-/**
- * Validates and normalizes user input into a new entry. Throws `invalid-url`,
- * or `invalid-host` when an extra host doesn't parse (check with
- * `parseExtraHosts` first to show which).
- */
-export function createEntry(
-  input: EntryInput,
-  now: number,
-  id: string = crypto.randomUUID()
-): VaultEntry {
-  const parsed = parseUserUrl(input.url)
-  if (!parsed) throw new CoreError('invalid-url')
-  const url = parsed.href
-  // No domain as a fallback: some are revealing on their own, and the title
-  // is what the list shows. The UI names untitled entries.
-  const title = input.title?.trim() ?? ''
-  const matchMode = input.matchMode ?? 'site'
-  const extra = parseExtraHosts(input.extraHosts ?? [])
-  if (extra.invalid.length > 0) throw new CoreError('invalid-host', extra.invalid.join(' '))
-  // The entry's own host is already covered in `site` mode.
-  const ownHost = matchMode === 'site' ? hostOf(url) : null
-  return {
-    id,
-    url,
-    title,
-    matchMode,
-    extraHosts: extra.hosts.filter((h) => h !== ownHost),
-    createdAt: now,
-    openCount: 0
-  }
-}
-
-/**
- * Whether the UI should show its neutral "untitled" name instead of `title`.
- * Entries saved before titles stopped defaulting to the domain carry the
- * host (or the URL) as their title; those count as untitled too, so the list
- * never shows a domain without needing a stored-data migration.
- */
-export function isUntitled(entry: Pick<VaultEntry, 'url' | 'title'>): boolean {
-  const title = entry.title.trim()
-  return title === '' || title === entry.url || title === hostOf(entry.url)
-}
-
-/**
- * Applies an edit; the URL is re-validated. Throws `invalid-url`. The icon is
- * kept while the entry stays on the same host; a new host drops it (the
- * caller may capture a new one).
- */
-export function editEntry(entry: VaultEntry, patch: EntryInput): VaultEntry {
-  const updated = createEntry(
-    {
-      url: patch.url,
-      title: patch.title,
-      matchMode: patch.matchMode ?? entry.matchMode,
-      extraHosts: patch.extraHosts ?? entry.extraHosts
-    },
-    entry.createdAt,
-    entry.id
-  )
-  updated.openCount = entry.openCount
-  if (entry.lastOpenedAt !== undefined) updated.lastOpenedAt = entry.lastOpenedAt
-  if (entry.icon !== undefined && hostOf(updated.url) === hostOf(entry.url)) updated.icon = entry.icon
-  if (entry.paused) updated.paused = true
-  return updated
-}
-
-/**
- * Identity used to detect duplicates: `site:<host>` or `exact:<normalized url>`.
- * Null for an entry whose URL is not http(s).
- */
-export function entryKey(entry: Pick<VaultEntry, 'url' | 'matchMode'>): string | null {
-  const value = entry.matchMode === 'site' ? hostOf(entry.url) : normalizeExactUrl(entry.url)
-  return value ? `${entry.matchMode}:${value}` : null
-}
-
-/** What decides which URLs an entry covers. */
-export type EntryScope = Pick<VaultEntry, 'url' | 'matchMode'> & {extraHosts?: readonly string[]}
-
-/**
- * Does saving `after` (over `before`, or as a new entry when `before` is
- * undefined) protect anything that wasn't protected yet: a new site / URL or
- * a new extra host? A title change, dropped hosts, or a narrower scope that
- * `before` already covered (the whole site → one of its URLs or subdomains)
- * is not.
- */
-export function widensScope(before: EntryScope | undefined, after: EntryScope): boolean {
-  if (!before) return true
-  // Each host `after` protects with its subdomains must already be one of
-  // `before`'s, or under one.
-  const old = entrySiteHosts(before)
-  const coveredSite = (host: string) => hostCandidates(host).some((h) => old.includes(h))
-  if (!entrySiteHosts(after).every(coveredSite)) return true
-  return after.matchMode === 'exact' && !entryCoversUrl(before, after.url)
-}
-
-/** Every host an entry protects with all its subdomains: its own (in `site` mode) and its extra hosts. */
-export function entrySiteHosts(entry: EntryScope): string[] {
-  const own = entry.matchMode === 'site' ? hostOf(entry.url) : null
-  const extra = entry.extraHosts ?? []
-  return own ? [own, ...extra.filter((h) => h !== own)] : [...extra]
-}
-
-/**
- * Plaintext check (popup only, where the vault is unlocked): is `url` covered
- * by this entry? Same rules as the hashed match table.
- */
-export function entryCoversUrl(entry: EntryScope, url: string): boolean {
-  const host = hostOf(url)
-  if (!host) return false
-  if (entry.matchMode === 'exact') {
-    const target = normalizeExactUrl(entry.url)
-    if (target !== null && normalizeExactUrl(url) === target) return true
-  }
-  const candidates = hostCandidates(host)
-  return entrySiteHosts(entry).some((h) => candidates.includes(h))
-}
-
-/** Do two entries protect any URL in common? Same rules as `entryCoversUrl`. */
-export function scopesOverlap(a: EntryScope, b: EntryScope): boolean {
-  const aHosts = entrySiteHosts(a)
-  const bHosts = entrySiteHosts(b)
-  // Two hosts protected with their subdomains overlap when one is under the other.
-  const under = (host: string, hosts: string[]) => hostCandidates(host).some((h) => hosts.includes(h))
-  if (aHosts.some((h) => under(h, bHosts)) || bHosts.some((h) => under(h, aHosts))) return true
-  return (a.matchMode === 'exact' && entryCoversUrl(b, a.url)) || (b.matchMode === 'exact' && entryCoversUrl(a, b.url))
-}
-
-/**
- * The active entries other than `id` that still protect part of what entry
- * `id` does, so pausing it alone leaves that part covered and cleaned.
- */
-export function overlappingActiveEntries(entries: readonly VaultEntry[], id: string): VaultEntry[] {
-  const target = entries.find((e) => e.id === id)
-  if (!target) return []
-  return entries.filter((e) => e.id !== id && !e.paused && scopesOverlap(e, target))
-}
-
-/**
- * Does resuming entry `id` protect anything no other active entry already
- * does? Checked against one entry at a time (see `widensScope`), so a scope
- * only several entries cover together still counts as new.
- */
-export function resumeWidensScope(entries: readonly VaultEntry[], id: string): boolean {
-  const target = entries.find((e) => e.id === id)
-  if (!target) return false
-  return !entries.some((e) => e.id !== id && !e.paused && !widensScope(e, target))
-}
-
-/** Is `url` protected by any active entry? */
-export function activeEntriesCoverUrl(entries: readonly VaultEntry[], url: string): boolean {
-  return entries.some((e) => !e.paused && entryCoversUrl(e, url))
-}
-
-export function findDuplicate(
-  entries: readonly VaultEntry[],
-  candidate: Pick<VaultEntry, 'url' | 'matchMode'>,
-  ignoreId?: string
-): VaultEntry | undefined {
-  const key = entryKey(candidate)
-  if (!key) return undefined
-  return entries.find((e) => e.id !== ignoreId && entryKey(e) === key)
-}
-
-export function addEntry(data: VaultData, entry: VaultEntry): VaultData {
-  return {...data, entries: [entry, ...data.entries]}
-}
-
-/**
- * Replaces an entry by id, keeping whether it is paused as `data` has it:
- * only `setEntryPaused` changes that, so a form opened before a pause or
- * resume landed can't undo it.
- */
-export function replaceEntry(data: VaultData, entry: VaultEntry): VaultData {
-  return {
-    ...data,
-    entries: data.entries.map((e) => {
-      if (e.id !== entry.id) return e
-      const next = {...entry}
-      if (e.paused) next.paused = true
-      else delete next.paused
-      return next
-    })
-  }
-}
-
-export function removeEntry(data: VaultData, id: string): VaultData {
-  return {...data, entries: data.entries.filter((e) => e.id !== id)}
-}
-
-/** Pauses or resumes one entry (see `VaultEntry.paused`). */
-export function setEntryPaused(data: VaultData, id: string, paused: boolean): VaultData {
-  return {
-    ...data,
-    entries: data.entries.map((e) => {
-      if (e.id !== id) return e
-      const next = {...e}
-      if (paused) next.paused = true
-      else delete next.paused
-      return next
-    })
-  }
-}
-
-/** Entries that currently protect their sites: every one that isn't paused. */
-export function activeEntries<T extends {paused?: boolean}>(entries: readonly T[]): T[] {
-  return entries.filter((e) => !e.paused)
-}
-
-/** Gives entries (by id) an icon; ids not in the vault and invalid icons are ignored. */
-export function setEntryIcons(data: VaultData, icons: ReadonlyMap<string, string>): VaultData {
-  return {
-    ...data,
-    entries: data.entries.map((e) => {
-      const icon = icons.get(e.id)
-      return isEntryIcon(icon) ? {...e, icon} : e
-    })
-  }
-}
-
-export function recordOpen(data: VaultData, id: string, now: number): VaultData {
-  return {
-    ...data,
-    entries: data.entries.map((e) =>
-      e.id === id ? {...e, lastOpenedAt: now, openCount: e.openCount + 1} : e
-    )
-  }
+  return {version: VAULT_DATA_VERSION, rules: [], bookmarks: [], history: [], settings: {}}
 }
 
 export function updateSettings(data: VaultData, patch: Partial<VaultSettings>): VaultData {
   return {...data, settings: {...data.settings, ...patch}}
 }
 
-/** Case-insensitive search over title, URL and extra hosts; every whitespace-separated term must match. */
-export function searchEntries(entries: readonly VaultEntry[], query: string): VaultEntry[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-  if (terms.length === 0) return [...entries]
-  return entries.filter((e) => {
-    const haystack = [e.title, e.url, ...e.extraHosts].join('\n').toLowerCase()
-    return terms.every((term) => haystack.includes(term))
-  })
+// --- rules ---------------------------------------------------------------
+
+export function addRule(data: VaultData, rule: Rule): VaultData {
+  return {...data, rules: normalizeRules([rule, ...data.rules])}
 }
+
+/**
+ * What deleting rule `key` takes with it: the bookmarks and history items it
+ * covers that no other rule does (they would be left protected by nothing).
+ */
+export function removeRuleImpact(data: VaultData, key: string): {bookmarks: Bookmark[]; history: HistoryItem[]} {
+  const rule = data.rules.find((r) => ruleKey(r) === key)
+  if (!rule) return {bookmarks: [], history: []}
+  const rest = data.rules.filter((r) => r !== rule)
+  const orphaned = (url: string) => ruleCoversUrl(rule, url) && !rest.some((r) => ruleCoversUrl(r, url))
+  return {bookmarks: data.bookmarks.filter((b) => orphaned(b.url)), history: data.history.filter((h) => orphaned(h.url))}
+}
+
+/** Deletes rule `key` together with what `removeRuleImpact` lists. */
+export function removeRule(data: VaultData, key: string): VaultData {
+  const impact = removeRuleImpact(data, key)
+  const bookmarks = new Set(impact.bookmarks)
+  const history = new Set(impact.history)
+  return {
+    ...data,
+    rules: data.rules.filter((r) => ruleKey(r) !== key),
+    bookmarks: data.bookmarks.filter((b) => !bookmarks.has(b)),
+    history: data.history.filter((h) => !history.has(h))
+  }
+}
+
+export function setRulePaused(data: VaultData, key: string, paused: boolean): VaultData {
+  return {...data, rules: setRulesPaused(data.rules, new Set([key]), paused)}
+}
+
+/** Pauses or resumes every rule covering `url` (the pause button on a bookmark). */
+export function setPausedFor(data: VaultData, url: string, paused: boolean): VaultData {
+  return {...data, rules: setRulesPausedFor(data.rules, url, paused)}
+}
+
+/** Is `url` protected by an active rule? */
+export function isProtected(data: VaultData, url: string): boolean {
+  return rulesCovering(data.rules, url).some((r) => !r.paused)
+}
+
+// --- bookmarks -----------------------------------------------------------
+
+export function addBookmark(data: VaultData, bookmark: Bookmark): VaultData {
+  return {...data, bookmarks: [bookmark, ...data.bookmarks]}
+}
+
+export function replaceBookmark(data: VaultData, bookmark: Bookmark): VaultData {
+  return {...data, bookmarks: data.bookmarks.map((b) => (b.id === bookmark.id ? bookmark : b))}
+}
+
+export function removeBookmark(data: VaultData, id: string): VaultData {
+  return {...data, bookmarks: data.bookmarks.filter((b) => b.id !== id)}
+}
+
+export function recordOpen(data: VaultData, id: string, now: number): VaultData {
+  return {
+    ...data,
+    bookmarks: data.bookmarks.map((b) => (b.id === id ? {...b, lastOpenedAt: now, openCount: b.openCount + 1} : b))
+  }
+}
+
+/** Gives bookmarks (by id) an icon; ids not in the vault and invalid icons are ignored. */
+export function setBookmarkIcons(data: VaultData, icons: ReadonlyMap<string, string>): VaultData {
+  return {
+    ...data,
+    bookmarks: data.bookmarks.map((b) => {
+      const icon = icons.get(b.id)
+      return isSiteIcon(icon) ? {...b, icon} : b
+    })
+  }
+}
+
+// --- history -------------------------------------------------------------
+
+/** Merges visits into the history and prunes it (see `mergeVisits`, `pruneHistory`). */
+export function addVisits(data: VaultData, visits: readonly Visit[], now: number): VaultData {
+  return {...data, history: pruneHistory(mergeVisits(data.history, visits), now)}
+}
+
+/** An opened tray record (see `crypto/tray.ts`) and its `trayItemId`. */
+export interface TrayVisit {
+  id: string
+  visit: Visit
+}
+
+/**
+ * Merges the records opened from the tray into the history (see `addVisits`)
+ * and remembers their ids in `trayMerged`, leaving out the ones an earlier
+ * unlock already merged and the ones no rule covers any more (a record
+ * sealed after the last unlock read the tray, for a rule deleted since).
+ * `records` is every record in the tray that opened. Null when nothing
+ * changes.
+ */
+export function mergeTrayRecords(data: VaultData, records: readonly TrayVisit[], now: number): VaultData | null {
+  const merged = new Set(data.trayMerged ?? [])
+  const fresh = records.filter((r) => !merged.has(r.id) && rulesCovering(data.rules, r.visit.url).length > 0)
+  if (fresh.length > 0) {
+    return {...addVisits(data, fresh.map((r) => r.visit), now), trayMerged: records.map((r) => r.id)}
+  }
+  if (records.length === 0 && data.trayMerged !== undefined) {
+    const next = {...data}
+    delete next.trayMerged
+    return next
+  }
+  return null
+}
+
+export function removeHistoryItem(data: VaultData, url: string): VaultData {
+  const key = addressKey(url)
+  return {...data, history: data.history.filter((h) => addressKey(h.url) !== key)}
+}
+
+export function clearHistory(data: VaultData): VaultData {
+  return {...data, history: []}
+}
+
+// --- validation and migration --------------------------------------------
 
 const MATCH_MODES: readonly string[] = ['site', 'exact']
 
-/** Fields every payload version's entries have, checked without `note` / `tags` / `extraHosts`. */
+/** A v1–v4 entry, which was a bookmark and a rule at once. */
+interface LegacyEntry {
+  id: string
+  url: string
+  title: string
+  matchMode: MatchMode
+  extraHosts: string[]
+  createdAt: number
+  lastOpenedAt?: number
+  openCount: number
+  icon?: string
+  paused?: true
+}
+
+/** Fields every legacy payload version's entries have, checked without `note` / `tags` / `extraHosts`. */
 function hasCommonEntryFields(value: Record<string, unknown>): boolean {
   return (
     isString(value.id) &&
@@ -390,10 +235,10 @@ function hasCommonEntryFields(value: Record<string, unknown>): boolean {
   )
 }
 
-/** A v1 entry: v3 fields minus `extraHosts`, plus an optional `note` and `tags`. */
-type EntryV1 = Omit<VaultEntry, 'extraHosts'> & {note?: string; tags: string[]}
+type CommonEntry = Omit<LegacyEntry, 'extraHosts' | 'icon' | 'paused'>
 
-function isVaultEntryV1(value: unknown): value is EntryV1 {
+/** A v1 entry: v3 fields minus `extraHosts`, plus an optional `note` and `tags`. */
+function isVaultEntryV1(value: unknown): value is CommonEntry & {note?: string; tags: string[]} {
   return (
     isRecord(value) &&
     hasCommonEntryFields(value) &&
@@ -403,33 +248,25 @@ function isVaultEntryV1(value: unknown): value is EntryV1 {
 }
 
 /** A v2 entry: a v1 entry with `extraHosts`. */
-function isVaultEntryV2(value: unknown): value is EntryV1 & {extraHosts: string[]} {
+function isVaultEntryV2(value: unknown): value is CommonEntry & {extraHosts: string[]} {
   return isVaultEntryV1(value) && isStringArray((value as Record<string, unknown>).extraHosts)
 }
 
 /** A v3 entry: v4 fields minus `icon`. */
-function isVaultEntryV3(value: unknown): value is Omit<VaultEntry, 'icon'> {
+function isVaultEntryV3(value: unknown): value is CommonEntry & {extraHosts: string[]} {
   return isRecord(value) && hasCommonEntryFields(value) && isStringArray(value.extraHosts)
 }
 
-/**
- * A current entry. An `icon` that isn't an acceptable `data:` URL doesn't
- * fail the entry; `migrateVaultData` drops it instead.
- */
-export function isVaultEntry(value: unknown): value is VaultEntry {
+/** A v4 entry. An `icon` that isn't an acceptable `data:` URL doesn't fail the entry; it is dropped. */
+function isVaultEntryV4(value: unknown): value is CommonEntry & {extraHosts: string[]; icon?: unknown; paused?: unknown} {
   if (!isVaultEntryV3(value)) return false
   const {icon} = value as {icon?: unknown}
   return icon === undefined || isString(icon)
 }
 
-/** Copies only the current entry fields, so removed ones (`note`, `tags`) don't linger. */
-function pickEntry(
-  e: Omit<VaultEntry, 'extraHosts' | 'icon' | 'paused'>,
-  extraHosts: string[],
-  icon?: unknown,
-  paused?: unknown
-): VaultEntry {
-  const entry: VaultEntry = {
+/** Copies only the legacy fields still used, so removed ones (`note`, `tags`) don't linger. */
+function pickEntry(e: CommonEntry, extraHosts: string[], icon?: unknown, paused?: unknown): LegacyEntry {
+  const entry: LegacyEntry = {
     id: e.id,
     url: e.url,
     title: e.title,
@@ -439,10 +276,122 @@ function pickEntry(
     openCount: e.openCount
   }
   if (e.lastOpenedAt !== undefined) entry.lastOpenedAt = e.lastOpenedAt
-  if (isEntryIcon(icon)) entry.icon = icon
+  if (isSiteIcon(icon)) entry.icon = icon
   // Anything but `true` reads as active: a malformed value must not stop protection.
   if (paused === true) entry.paused = true
   return entry
+}
+
+function legacyEntries(raw: Record<string, unknown>): LegacyEntry[] {
+  const entries = raw.entries
+  switch (raw.version) {
+    case 1:
+      // v1 → v2: entries gain `extraHosts`; v2 → v3: `note` and `tags` are dropped.
+      if (!Array.isArray(entries) || !entries.every(isVaultEntryV1)) throw new CoreError('invalid-data', 'bad entries')
+      return entries.map((e) => pickEntry(e, []))
+    case 2:
+      // v2 → v3: `note` and `tags` are dropped.
+      if (!Array.isArray(entries) || !entries.every(isVaultEntryV2)) throw new CoreError('invalid-data', 'bad entries')
+      return entries.map((e) => pickEntry(e, [...e.extraHosts]))
+    case 3:
+      // v3 → v4: entries gain an optional `icon` (none yet).
+      if (!Array.isArray(entries) || !entries.every(isVaultEntryV3)) throw new CoreError('invalid-data', 'bad entries')
+      return entries.map((e) => pickEntry(e, [...e.extraHosts]))
+    case 4:
+      if (!Array.isArray(entries) || !entries.every(isVaultEntryV4)) throw new CoreError('invalid-data', 'bad entries')
+      return entries.map((e) => pickEntry(e, [...e.extraHosts], e.icon, e.paused))
+    default:
+      throw new CoreError('unsupported-version', `payload version ${String(raw.version)}`)
+  }
+}
+
+/**
+ * v4 → v5: each entry becomes a bookmark and a rule (its site, or its exact
+ * URL), and each of its extra hosts a site rule of its own; every rule keeps
+ * the entry's pause. Then duplicates merge: bookmarks of the same address
+ * (a site entry and an exact entry could share one) and rules with the same
+ * scope (paused only if every copy was), and rules another one makes
+ * redundant are dropped (`normalizeRules`). Nothing protected before stops
+ * being protected.
+ */
+function splitEntries(entries: readonly LegacyEntry[]): {rules: Rule[]; bookmarks: Bookmark[]} {
+  const rules: Rule[] = []
+  const bookmarks = new Map<string, Bookmark>()
+  for (const e of entries) {
+    const bookmark: Bookmark = {id: e.id, url: e.url, title: e.title, createdAt: e.createdAt, openCount: e.openCount}
+    if (e.lastOpenedAt !== undefined) bookmark.lastOpenedAt = e.lastOpenedAt
+    if (e.icon !== undefined) bookmark.icon = e.icon
+    const key = addressKey(e.url)
+    const seen = bookmarks.get(key)
+    bookmarks.set(key, seen ? combineBookmarks(seen, bookmark) : bookmark)
+    const paused = e.paused ? ({paused: true} as const) : {}
+    const host = hostOf(e.url)
+    // No host (not http(s)): nothing could ever match it, and `parseRule` would reject the rule.
+    if (host) rules.push(e.matchMode === 'exact' ? {mode: 'exact', url: e.url, createdAt: e.createdAt, ...paused} : {mode: 'site', host, createdAt: e.createdAt, ...paused})
+    for (const extra of e.extraHosts) {
+      // Stored normalized: normalizing again would drop another leading `www.` (see `parseRule`).
+      const h = isNormalizedHost(extra) ? extra : normalizeHost(extra)
+      if (h) rules.push({mode: 'site', host: h, createdAt: e.createdAt, ...paused})
+    }
+  }
+  return {rules: normalizeRules(rules), bookmarks: [...bookmarks.values()]}
+}
+
+function pausedFlag(value: Record<string, unknown>): {paused?: true} {
+  // Anything but `true` reads as active: a malformed value must not stop protection.
+  return value.paused === true ? {paused: true} : {}
+}
+
+function parseRule(value: unknown): Rule {
+  if (!isRecord(value) || !isFiniteNumber(value.createdAt)) throw new CoreError('invalid-data', 'bad rule')
+  if (value.mode === 'site' && isString(value.host)) {
+    // Kept as stored when already normalized: normalizing again would drop another
+    // leading `www.` (`www.www.example.com` is stored as `www.example.com`) and widen the rule.
+    const host = isNormalizedHost(value.host) ? value.host : normalizeHost(value.host)
+    if (host) return {mode: 'site', host, createdAt: value.createdAt, ...pausedFlag(value)}
+  }
+  if (value.mode === 'exact' && isString(value.url) && hostOf(value.url)) {
+    return {mode: 'exact', url: value.url, createdAt: value.createdAt, ...pausedFlag(value)}
+  }
+  throw new CoreError('invalid-data', 'bad rule')
+}
+
+function parseBookmark(value: unknown): Bookmark {
+  if (
+    !isRecord(value) ||
+    !isString(value.id) ||
+    !isString(value.url) ||
+    !isString(value.title) ||
+    !isFiniteNumber(value.createdAt) ||
+    !isFiniteNumber(value.openCount) ||
+    (value.lastOpenedAt !== undefined && !isFiniteNumber(value.lastOpenedAt)) ||
+    (value.icon !== undefined && !isString(value.icon))
+  ) {
+    throw new CoreError('invalid-data', 'bad bookmark')
+  }
+  const bookmark: Bookmark = {id: value.id, url: value.url, title: value.title, createdAt: value.createdAt, openCount: value.openCount}
+  if (value.lastOpenedAt !== undefined) bookmark.lastOpenedAt = value.lastOpenedAt
+  // A bad icon is dropped instead of failing the vault.
+  if (isSiteIcon(value.icon)) bookmark.icon = value.icon
+  return bookmark
+}
+
+function parseHistoryItem(value: unknown): HistoryItem {
+  if (
+    !isRecord(value) ||
+    !isString(value.url) ||
+    !isString(value.title) ||
+    !isFiniteNumber(value.lastVisitedAt) ||
+    !isFiniteNumber(value.visitCount)
+  ) {
+    throw new CoreError('invalid-data', 'bad history item')
+  }
+  return {url: value.url, title: value.title, lastVisitedAt: value.lastVisitedAt, visitCount: value.visitCount}
+}
+
+function parseList<T>(value: unknown, parse: (item: unknown) => T): T[] {
+  if (!Array.isArray(value)) throw new CoreError('invalid-data', 'not a list')
+  return value.map(parse)
 }
 
 /**
@@ -452,43 +401,25 @@ function pickEntry(
  */
 export function migrateVaultData(raw: unknown): VaultData {
   if (!isRecord(raw)) throw new CoreError('invalid-data', 'payload is not an object')
-  let entries: VaultEntry[]
-  switch (raw.version) {
-    case 1:
-      // v1 → v2: entries gain `extraHosts`; v2 → v3: `note` and `tags` are dropped.
-      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV1)) {
-        throw new CoreError('invalid-data', 'bad entries')
-      }
-      entries = raw.entries.map((e) => pickEntry(e, []))
-      break
-    case 2:
-      // v2 → v3: `note` and `tags` are dropped.
-      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV2)) {
-        throw new CoreError('invalid-data', 'bad entries')
-      }
-      entries = raw.entries.map((e) => pickEntry(e, [...e.extraHosts]))
-      break
-    case 3:
-      // v3 → v4: entries gain an optional `icon` (none yet).
-      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntryV3)) {
-        throw new CoreError('invalid-data', 'bad entries')
-      }
-      entries = raw.entries.map((e) => pickEntry(e, [...e.extraHosts]))
-      break
-    case 4:
-      if (!Array.isArray(raw.entries) || !raw.entries.every(isVaultEntry)) {
-        throw new CoreError('invalid-data', 'bad entries')
-      }
-      entries = raw.entries.map((e) => pickEntry(e, [...e.extraHosts], e.icon, (e as {paused?: unknown}).paused))
-      break
-    default:
-      throw new CoreError('unsupported-version', `payload version ${String(raw.version)}`)
+  let data: VaultData
+  if (raw.version === VAULT_DATA_VERSION) {
+    data = {
+      version: VAULT_DATA_VERSION,
+      rules: normalizeRules(parseList(raw.rules, parseRule)),
+      bookmarks: parseList(raw.bookmarks, parseBookmark),
+      history: parseList(raw.history, parseHistoryItem),
+      settings: {}
+    }
+    if (isTrayKey(raw.trayKey)) data.trayKey = {x: raw.trayKey.x, y: raw.trayKey.y, d: raw.trayKey.d}
+    // Malformed: dropped. At worst the next unlock merges a record twice.
+    if (isStringArray(raw.trayMerged)) data.trayMerged = [...raw.trayMerged]
+  } else {
+    data = {version: VAULT_DATA_VERSION, ...splitEntries(legacyEntries(raw)), history: [], settings: {}}
   }
   const settings = isRecord(raw.settings) ? raw.settings : {}
   // Only known settings are copied, so the retired `openMode` is dropped.
-  const out: VaultSettings = {}
-  if (typeof settings.skipSaveNotice === 'boolean') out.skipSaveNotice = settings.skipSaveNotice
-  if (typeof settings.skipSaveCheck === 'boolean') out.skipSaveCheck = settings.skipSaveCheck
-  if (typeof settings.skipCoverNotice === 'boolean') out.skipCoverNotice = settings.skipCoverNotice
-  return {version: VAULT_DATA_VERSION, entries, settings: out}
+  if (typeof settings.skipSaveNotice === 'boolean') data.settings.skipSaveNotice = settings.skipSaveNotice
+  if (typeof settings.skipSaveCheck === 'boolean') data.settings.skipSaveCheck = settings.skipSaveCheck
+  if (typeof settings.skipCoverNotice === 'boolean') data.settings.skipCoverNotice = settings.skipCoverNotice
+  return data
 }

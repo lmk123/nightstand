@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {addressVariants, hostCandidates, hostOf, exactCandidates, normalizeExactUrl, normalizeHost, parseUserUrl} from '../src/index.ts'
+import {addressVariants, hostCandidates, hostOf, exactCandidates, isNormalizedHost, normalizeExactUrl, normalizeHost, parseUserUrl} from '../src/index.ts'
 
 describe('parseUserUrl', () => {
   it('adds https:// when no scheme is given', () => {
@@ -32,6 +32,12 @@ describe('normalizeHost / hostOf', () => {
   })
   it('drops a trailing dot', () => {
     expect(normalizeHost('example.com.')).toBe('example.com')
+  })
+  it('isNormalizedHost: true exactly for what normalizeHost returns', () => {
+    for (const host of ['example.com', 'www.example.com', 'www', 'wwwexample.com', 'xn--fiq228c.com', '127.0.0.1', '[::1]']) {
+      expect(isNormalizedHost(host)).toBe(true)
+    }
+    for (const host of ['Example.com', 'example.com.', 'a.com:80', '', ' example.com']) expect(isNormalizedHost(host)).toBe(false)
   })
   it('converts IDN to punycode', () => {
     expect(normalizeHost('例子.测试')).toBe('xn--fsqu00a.xn--0zwm56d')

@@ -3,10 +3,19 @@ import {
   parseDecoyConfig,
   parseMatchTable,
   parsePrefs,
+  parseStamp,
+  parseTray,
+  parseTrayPages,
+  planTrayAppend,
+  planTrayDrop,
   type DecoyConfig,
   type MatchTable,
   type Prefs,
-  type StoredVault
+  type Stamp,
+  type StoredVault,
+  type TrayItem,
+  type TrayPage,
+  type TrayWrite
 } from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
 
@@ -19,6 +28,11 @@ import {serialQueue} from '@/lib/concurrency'
  * - `links`    decoy links + icon (plaintext, needed while locked; the page script reads it on a page it covers, for the icon)
  * - `state`    background bookkeeping (written by the background)
  * - `prefs`    cover / mute preferences (plaintext, needed while locked)
+ * - `stamp`    the vault's tray public key (written by the popup)
+ * - `tray`     visits to protected pages sealed with that key while locked,
+ *              waiting for the next unlock (written only by the background,
+ *              which can add records but not read them; see core `crypto/tray.ts`):
+ *              the list of page numbers, each page under `tray.<n>` (see core `tray-pages.ts`)
  *
  * The vault key is never stored anywhere. Before changing the stored vault
  * format, read packages/core/.claude/rules/storage/versioning.md.
@@ -31,7 +45,9 @@ const KEY = {
   index: 'index',
   links: 'links',
   state: 'state',
-  prefs: 'prefs'
+  prefs: 'prefs',
+  stamp: 'stamp',
+  tray: 'tray'
 } as const
 
 export const STORAGE_KEYS = KEY
@@ -80,9 +96,61 @@ export async function saveIndex(index: MatchTable): Promise<void> {
 export async function saveInitialSetup(
   shelf: StoredVault,
   index: MatchTable,
-  links: DecoyConfig
+  links: DecoyConfig,
+  stamp: Stamp
 ): Promise<void> {
-  await chrome.storage.local.set({[KEY.shelf]: shelf, [KEY.index]: index, [KEY.links]: links})
+  await chrome.storage.local.set({[KEY.shelf]: shelf, [KEY.index]: index, [KEY.links]: links, [KEY.stamp]: stamp})
+}
+
+/** The tray public key, or null when it is missing or malformed. */
+export async function loadStamp(): Promise<string | null> {
+  return parseStamp(await get(KEY.stamp))
+}
+
+export async function saveStamp(stamp: Stamp): Promise<void> {
+  await chrome.storage.local.set({[KEY.stamp]: stamp})
+}
+
+/** Where tray page `n` is stored (see core `tray-pages.ts`). */
+function trayPageKey(n: number): string {
+  return `${KEY.tray}.${n}`
+}
+
+async function loadTrayPages(): Promise<TrayPage[]> {
+  const pages = parseTrayPages(await get(KEY.tray))
+  if (pages.length === 0) return []
+  const stored = await chrome.storage.local.get(pages.map(trayPageKey))
+  return pages.map((n) => ({n, items: parseTray(stored[trayPageKey(n)])}))
+}
+
+async function applyTrayWrite(write: TrayWrite): Promise<void> {
+  const values: Record<string, unknown> = {}
+  if (write.pages) values[KEY.tray] = write.pages
+  for (const page of write.set) values[trayPageKey(page.n)] = page.items
+  // The list first: a page it no longer names is never read again, even if removing it fails.
+  if (Object.keys(values).length > 0) await chrome.storage.local.set(values)
+  if (write.remove.length > 0) await chrome.storage.local.remove(write.remove.map(trayPageKey))
+}
+
+/** The sealed visits waiting in the tray, oldest first. */
+export async function loadTray(): Promise<TrayItem[]> {
+  return (await loadTrayPages()).flatMap((page) => page.items)
+}
+
+/**
+ * Adds a sealed visit, writing only the last page. Background only, and
+ * through one queue: this reads and writes without a transaction.
+ */
+export async function appendToTray(item: TrayItem): Promise<void> {
+  const pages = parseTrayPages(await get(KEY.tray))
+  const last = pages.at(-1)
+  const items = last === undefined ? [] : parseTray(await get(trayPageKey(last)))
+  await applyTrayWrite(planTrayAppend(pages, items, item))
+}
+
+/** Drops the visits with these `trayItemId`s. Background only, through the same queue as `appendToTray`. */
+export async function dropFromTray(ids: ReadonlySet<string>): Promise<void> {
+  await applyTrayWrite(planTrayDrop(await loadTrayPages(), ids))
 }
 
 export async function loadLinks(): Promise<DecoyConfig> {

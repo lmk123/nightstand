@@ -98,22 +98,67 @@ export async function onboard(page: Page, passphrase: string): Promise<string> {
   return code
 }
 
-/** Adds an entry through the form; `notice: false` when the save notice was turned off. */
-export async function addEntry(
+/**
+ * Adds a bookmark through the form. `mode`: the scope picked for its site,
+ * which no rule covers yet; `null` when one already does (the form then asks
+ * nothing and shows no notice). `notice: false` when the save notice was
+ * turned off.
+ */
+export async function addBookmark(
   page: Page,
   url: string,
-  mode: 'site' | 'exact' = 'site',
+  mode: 'site' | 'exact' | null = 'site',
   {notice = true}: {notice?: boolean} = {}
 ): Promise<void> {
   await clickText(page, '手动添加')
   await page.type('#url', url)
+  if (mode === 'exact') {
+    await page.waitForSelector('[data-slot=radio-group-item]')
+    const radios = await page.$$('[data-slot=radio-group-item]')
+    await radios[1]?.click()
+  }
+  await clickText(page, '保存')
+  if (mode !== null && notice) await clickText(page, '确认保存')
+  await waitText(page, '添加当前页')
+}
+
+/**
+ * Adds a protected site in Settings → Protected sites (opened from the vault
+ * list when not there yet) and stays on that view. `notice: false` when the
+ * save notice was turned off.
+ */
+export async function addSite(
+  page: Page,
+  input: string,
+  mode: 'site' | 'exact' = 'site',
+  {notice = true}: {notice?: boolean} = {}
+): Promise<void> {
+  if (!(await hasText(page, '添加网站'))) await openSettings(page, '受保护的网站')
+  await clickText(page, '添加网站')
+  await page.type('#rule', input)
   if (mode === 'exact') {
     const radios = await page.$$('[data-slot=radio-group-item]')
     await radios[1]?.click()
   }
   await clickText(page, '保存')
   if (notice) await clickText(page, '确认保存')
-  await waitText(page, '添加当前页')
+  await waitText(page, '添加网站')
+}
+
+/** Switches the vault list to the bookmarks or the history tab. */
+export async function showTab(page: Page, tab: '书签' | '历史'): Promise<void> {
+  await page.waitForSelector('[role=radiogroup] [role=radio]')
+  for (const button of await page.$$('[role=radiogroup] [role=radio]')) {
+    if ((await button.evaluate((el) => el.textContent?.trim())) === tab) await button.click()
+  }
+  await page.waitForFunction(
+    (tab) =>
+      [...document.querySelectorAll('[role=radiogroup] [role=radio]')].some(
+        (el) => el.textContent?.trim() === tab && el.getAttribute('aria-checked') === 'true'
+      ),
+    {},
+    tab
+  )
 }
 
 /** Types into the decoy filter box (or classic lock screen), presses Enter, reports whether it unlocked. */

@@ -1,27 +1,24 @@
-import {entryCoversUrl, type VaultEntry} from '@nightstand/core'
+import {ruleCoversUrl, type Rule} from '@nightstand/core'
 
 /**
- * Bookmarks pointing at any of the entries' sites (or exact URLs). They would
- * keep showing up in address-bar suggestions, so saving an entry deletes them.
- * Bookmarks set by policy (`unmodifiable`) are left out: nothing can delete them.
+ * Browser bookmarks pointing at anything these rules cover. They would keep
+ * showing up in address-bar suggestions, so protecting a site moves them into
+ * the vault and deletes them. Bookmarks set by policy (`unmodifiable`) are
+ * left out: nothing can delete them.
  */
-async function findBookmarksCovered(entries: readonly VaultEntry[]): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
+export async function findBookmarksFor(rules: readonly Rule[]): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
+  if (rules.length === 0) return []
   const tree = await chrome.bookmarks.getTree()
   const found: chrome.bookmarks.BookmarkTreeNode[] = []
   const walk = (nodes: chrome.bookmarks.BookmarkTreeNode[]) => {
     for (const node of nodes) {
       const url = node.url
-      if (url && !node.unmodifiable && entries.some((entry) => entryCoversUrl(entry, url))) found.push(node)
+      if (url && !node.unmodifiable && rules.some((rule) => ruleCoversUrl(rule, url))) found.push(node)
       if (node.children) walk(node.children)
     }
   }
   walk(tree)
   return found
-}
-
-/** Bookmarks the entry covers: what saving it is about to delete. */
-export function findBookmarksFor(entry: VaultEntry): Promise<chrome.bookmarks.BookmarkTreeNode[]> {
-  return findBookmarksCovered([entry])
 }
 
 /**
@@ -39,12 +36,6 @@ export async function removeBookmarks(ids: readonly string[]): Promise<number> {
     }
   }
   return removed
-}
-
-/** Deletes every bookmark any of the entries covers (one pass over the tree); returns how many. */
-export async function removeBookmarksFor(entries: readonly VaultEntry[]): Promise<number> {
-  const found = await findBookmarksCovered(entries)
-  return removeBookmarks(found.map((b) => b.id))
 }
 
 export interface BookmarkRow {
