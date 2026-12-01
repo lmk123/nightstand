@@ -44,6 +44,40 @@ describe('isUntitled', () => {
     expect(isUntitled({url: 'https://www.example.com/', title: 'example.com'})).toBe(true)
     expect(isUntitled({url: 'https://example.com/a?b=1', title: 'https://example.com/a?b=1'})).toBe(true)
   })
+  it('is true for the address a page without a title shows, in any of its forms', () => {
+    const url = 'https://mail.example.com/a%20b/%28c%29'
+    for (const title of [
+      'mail.example.com/a%20b/%28c%29',
+      'mail.example.com/a b/%28c%29',
+      'mail.example.com/a b/(c)',
+      'https://mail.example.com/a b/(c)'
+    ]) {
+      expect(isUntitled({url, title}), title).toBe(true)
+    }
+    expect(isUntitled({url: 'https://www.example.com/', title: 'www.example.com'})).toBe(true)
+    expect(isUntitled({url: 'https://www.example.com/', title: 'www.example.com/'})).toBe(true)
+    expect(isUntitled({url: 'https://example.com/%E0%A4%A', title: 'example.com/%E0%A4%A'})).toBe(true)
+  })
+  it('decodes what it can of an escaped run that holds an invalid byte, as the browser does', () => {
+    const url = 'https://example.com/a%20%E0%A4%28b%29'
+    expect(isUntitled({url, title: 'example.com/a %E0%A4%28b%29'})).toBe(true)
+    expect(isUntitled({url, title: 'example.com/a %E0%A4(b)'})).toBe(true)
+    expect(isUntitled({url: 'https://example.com/%E4%BE%8B%E5', title: 'example.com/例%E5'})).toBe(true)
+  })
+  it('matches an internationalized host shown in Unicode', () => {
+    const url = 'https://xn--fsqu00a.xn--0zwm56d/a%20b'
+    expect(isUntitled({url, title: '例子.测试/a b'})).toBe(true)
+    expect(isUntitled({url, title: 'https://例子.测试/a b'})).toBe(true)
+    expect(isUntitled({url: 'https://xn--fsqu00a.xn--0zwm56d/', title: '例子.测试'})).toBe(true)
+    expect(isUntitled({url: 'https://www.xn--fsqu00a.xn--0zwm56d:8443/', title: 'www.例子.测试:8443/'})).toBe(true)
+    expect(isUntitled({url: 'https://xn--fsqu00a.xn--0zwm56d:80/a', title: '例子.测试:80/a'})).toBe(true)
+    expect(isUntitled({url, title: '例子'})).toBe(false)
+  })
+  it('is false for a real title that matches the host only when lowercased', () => {
+    expect(isUntitled({url: 'http://nas/', title: 'NAS'})).toBe(false)
+    expect(isUntitled({url: 'http://jenkins/', title: 'Jenkins'})).toBe(false)
+    expect(isUntitled({url: 'http://nas/', title: 'nas'})).toBe(true)
+  })
   it('is false for a real title, even one that mentions the site', () => {
     expect(isUntitled({url: 'https://example.com/', title: 'Example'})).toBe(false)
     expect(isUntitled({url: 'https://example.com/', title: 'example.com docs'})).toBe(false)
@@ -91,5 +125,12 @@ describe('searchByText', () => {
     expect(searchByText(list, 'novel 小说').map((b) => b.id)).toEqual(['a'])
     expect(searchByText(list, 'EXAMPLE').map((b) => b.id)).toEqual(['a', 'b'])
     expect(searchByText(list, 'novel docs')).toEqual([])
+  })
+  it('matches the title the UI shows when given one', () => {
+    const list = [createBookmark({url: 'example.com/a', title: 'Secret plan'}, NOW, 'a'), createBookmark({url: 'example.org', title: 'Docs'}, NOW, 'b')]
+    const shown = (b: {id: string; title: string}) => (b.id === 'a' ? 'Untitled' : b.title)
+    expect(searchByText(list, 'untitled', shown).map((b) => b.id)).toEqual(['a'])
+    expect(searchByText(list, 'secret', shown)).toEqual([])
+    expect(searchByText(list, 'example.com', shown).map((b) => b.id)).toEqual(['a'])
   })
 })
