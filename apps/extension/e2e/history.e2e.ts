@@ -258,6 +258,25 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('settles a title taken while loading at the first look once loaded, even with no title then', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    // Recorded as "Loading" at once, untitled once loaded, then a title the page sets later.
+    await tab.goto('http://example.com/slow?title=Loading&later=&at=2500&delay=4000&then=%283%29%20Inbox&thenAt=7000')
+    await sleep(9000)
+    expect(await tab.title()).toBe('(3) Inbox')
+    await sleep(2000)
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Loading')
+    expect((await listItems(p)).join('\n')).not.toContain('Inbox')
+    await p.close()
+  })
+
   it('records an untitled page that loads a frame later, though the tab shows loading again', async () => {
     await waitStorage(s, (snap) => trayItems(snap).length === 0)
     const tab = await s.browser.newPage()

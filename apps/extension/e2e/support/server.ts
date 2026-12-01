@@ -48,7 +48,8 @@ export function solidPng([r, g, b]: [number, number, number]): Buffer {
  *
  * `/slow?title=…&delay=ms` has its title at once but an image held back
  * `delay` (default 15000 ms), so the tab stays loading that long;
- * `&later=…&at=ms` changes the title to `later` after `at` ms meanwhile.
+ * `&later=…&at=ms` changes the title to `later` after `at` ms meanwhile,
+ * and `&then=…&thenAt=ms` to `then` after `thenAt` ms.
  *
  * `/stall?title=…&delay=ms` sends nothing for `delay` (default 15000 ms).
  * `/framed?title=…&src=…&after=ms` adds an iframe of `src` (default
@@ -92,11 +93,17 @@ export async function startTestServer(): Promise<{port: number; close: () => Pro
     if (url.pathname === '/slow') {
       const title = (url.searchParams.get('title') ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
       const image = `/icon.png?${new URLSearchParams({delay: url.searchParams.get('delay') ?? '15000'})}`
-      const later = url.searchParams.get('later')
-      const retitle =
-        later === null
-          ? ''
-          : `<script>setTimeout(() => (document.title = ${JSON.stringify(later).replace(/</g, '\\u003c')}), ${Number(url.searchParams.get('at') ?? 0)})</script>`
+      const retitle = [
+        ['later', 'at'],
+        ['then', 'thenAt']
+      ]
+        .map(([key, at]) => {
+          const title = url.searchParams.get(key!)
+          if (title === null) return ''
+          const text = JSON.stringify(title).replace(/</g, '\\u003c')
+          return `<script>setTimeout(() => (document.title = ${text}), ${Number(url.searchParams.get(at!) ?? 0)})</script>`
+        })
+        .join('')
       res.end(`<!doctype html><title>${title}</title>${retitle}<p>ok<img src="${image}">`)
       return
     }
