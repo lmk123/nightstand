@@ -68,11 +68,28 @@ export function editBookmark(bookmark: Bookmark, patch: BookmarkInput): Bookmark
  * Whether the UI should show its neutral "untitled" name instead of `title`.
  * Entries saved before titles stopped defaulting to the domain carry the
  * host (or the URL) as their title; those count as untitled too, so the list
- * never shows a domain without needing a stored-data migration.
+ * never shows a domain without needing a stored-data migration. Chrome and
+ * Firefox show the address as the title of a page that has none, with or
+ * without the scheme and partly unescaped (Chrome: `%20` but not `%28`), so
+ * the address is compared fully unescaped, with or without the scheme and a
+ * trailing slash.
  */
 export function isUntitled(item: {url: string; title: string}): boolean {
   const title = item.title.trim()
-  return title === '' || title === item.url || title === hostOf(item.url)
+  if (title === '' || title === hostOf(item.url)) return true
+  const shown = unescaped(title).replace(/\/$/, '')
+  const address = unescaped(item.url).replace(/\/$/, '')
+  return shown === address || shown === address.replace(/^https?:\/\//i, '')
+}
+
+function unescaped(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
 }
 
 /** Identity used to detect duplicate bookmarks (and history items): the normalized address. */

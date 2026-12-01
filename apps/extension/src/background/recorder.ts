@@ -76,27 +76,10 @@ const completed = new Map<number, number>()
 /** Every write of the tray goes through here: the popup never writes it. */
 const trayWrites = serialQueue()
 
-/**
- * Chrome and Firefox show the address as the title of a page that has none,
- * with or without the scheme and partly unescaped (Chrome: `%20` but not
- * `%28`), so both are compared fully unescaped.
- */
+/** The tab's title, or none for the address a page without one shows (see `isUntitled`). */
 function realTitle(url: string, title: string | undefined): string {
   const text = (title ?? '').trim()
-  if (!text || isUntitled({url, title: text})) return ''
-  const shown = unescaped(text)
-  if (shown === unescaped(url) || shown === unescaped(url.replace(/^https?:\/\//, ''))) return ''
-  return text
-}
-
-function unescaped(text: string): string {
-  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run)
-    } catch {
-      return run
-    }
-  })
+  return !text || isUntitled({url, title: text}) ? '' : text
 }
 
 /**

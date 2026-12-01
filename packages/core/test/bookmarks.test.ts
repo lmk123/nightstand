@@ -44,6 +44,20 @@ describe('isUntitled', () => {
     expect(isUntitled({url: 'https://www.example.com/', title: 'example.com'})).toBe(true)
     expect(isUntitled({url: 'https://example.com/a?b=1', title: 'https://example.com/a?b=1'})).toBe(true)
   })
+  it('is true for the address a page without a title shows, in any of its forms', () => {
+    const url = 'https://mail.example.com/a%20b/%28c%29'
+    for (const title of [
+      'mail.example.com/a%20b/%28c%29',
+      'mail.example.com/a b/%28c%29',
+      'mail.example.com/a b/(c)',
+      'https://mail.example.com/a b/(c)'
+    ]) {
+      expect(isUntitled({url, title}), title).toBe(true)
+    }
+    expect(isUntitled({url: 'https://www.example.com/', title: 'www.example.com'})).toBe(true)
+    expect(isUntitled({url: 'https://www.example.com/', title: 'www.example.com/'})).toBe(true)
+    expect(isUntitled({url: 'https://example.com/%E0%A4%A', title: 'example.com/%E0%A4%A'})).toBe(true)
+  })
   it('is false for a real title, even one that mentions the site', () => {
     expect(isUntitled({url: 'https://example.com/', title: 'Example'})).toBe(false)
     expect(isUntitled({url: 'https://example.com/', title: 'example.com docs'})).toBe(false)

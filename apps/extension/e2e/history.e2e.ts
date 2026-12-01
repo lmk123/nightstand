@@ -29,8 +29,8 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
 
   it('moves existing history into the vault when sites are protected', async () => {
     for (const url of [
-      'http://example.com/a',
-      'http://www.example.com/b',
+      'http://example.com/a?title=Alpha',
+      'http://www.example.com/b?title=Beta',
       'http://evil-example.com/',
       'http://example.org/x?q=1',
       'http://example.org/y'
@@ -47,9 +47,9 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     ])
     // Kept in the vault's own history instead, newest first.
     await showTab(p, '历史')
-    await waitText(p, 'www.example.com/b')
+    await waitText(p, 'Beta')
     const [newest, older, ...rest] = await listItems(p)
-    expect([newest, older, rest]).toEqual([expect.stringContaining('www.example.com/b'), expect.stringContaining('example.com/a'), []])
+    expect([newest, older, rest]).toEqual([expect.stringContaining('Beta'), expect.stringContaining('Alpha'), []])
     await showTab(p, '书签')
     await addBookmark(p, 'http://example.org/x?q=1', 'exact')
     expect(await historyUrls(s)).toEqual(['http://evil-example.com/', 'http://example.org/y'])

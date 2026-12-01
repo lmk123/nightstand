@@ -20,6 +20,16 @@ export type VaultTab = 'bookmarks' | 'history'
 type Row = {key: string; bookmark: Bookmark; item?: undefined} | {key: string; item: HistoryItem; bookmark?: undefined}
 
 /** Row buttons that only show on hover / focus, or always on the selected row. */
+/**
+ * A row's tooltip repeats its title (never the URL), and only when the
+ * ellipsis cuts it off; set on hover since that depends on the laid-out width.
+ */
+function showCutOffTitle(row: HTMLElement, title: string): void {
+  const text = row.querySelector<HTMLElement>('[data-row-title]')
+  if (text && text.scrollWidth > text.clientWidth) row.title = title
+  else row.removeAttribute('title')
+}
+
 function rowButtonClass(selected: boolean, alwaysShown = false): string {
   return cn(
     'rounded-lg',
@@ -244,6 +254,7 @@ export function VaultList({
                 <button
                   type="button"
                   className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
+                  onMouseEnter={(e) => showCutOffTitle(e.currentTarget, title)}
                   onClick={(e) => {
                     setSelectedKey(row.key)
                     // A mouse click hands focus back to the search box, where ↑↓ and ↵
@@ -259,11 +270,10 @@ export function VaultList({
                   }}
                 >
                   {/* Title only: some domains are revealing on their own, so the
-                      list never shows the URL, not even in a tooltip (the tooltip
-                      repeats the title, for one cut off by the ellipsis). */}
+                      list never shows the URL, not even in a tooltip. */}
                   <span className={cn('contents', paused && '*:opacity-50')}>
                     <SiteAvatar text={title} icon={row.bookmark ? row.bookmark.icon : iconFor(url)} />
-                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')} title={title}>
+                    <span data-row-title className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>
                       {title}
                     </span>
                   </span>
