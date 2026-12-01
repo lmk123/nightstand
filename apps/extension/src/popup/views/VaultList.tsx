@@ -259,10 +259,13 @@ export function VaultList({
                   }}
                 >
                   {/* Title only: some domains are revealing on their own, so the
-                      list never shows the URL, not even in a tooltip. */}
+                      list never shows the URL, not even in a tooltip (the tooltip
+                      repeats the title, for one cut off by the ellipsis). */}
                   <span className={cn('contents', paused && '*:opacity-50')}>
                     <SiteAvatar text={title} icon={row.bookmark ? row.bookmark.icon : iconFor(url)} />
-                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')}>{title}</span>
+                    <span className={cn('min-w-0 flex-1 truncate text-sm', isSelected && 'font-medium')} title={title}>
+                      {title}
+                    </span>
                   </span>
                   {paused && <span className="bg-track text-subtle-foreground shrink-0 rounded-full px-2 py-px text-[11px]">{t('entryPaused')}</span>}
                   {row.item && !isSelected && (
