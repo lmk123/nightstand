@@ -61,6 +61,20 @@ export type PageNotice =
   | {type: 'recheck'}
   /** The shown tab stopped playing sound (`audible` turned false). */
   | {type: 'quiet'}
+  /**
+   * What is the page's own title (not the cover's neutral one)? For the
+   * history recorder, which records covered pages too. Answered with a
+   * `PageTitleReply`: page → background only, like every request.
+   */
+  | {type: 'title'}
+
+/** The page script's answer to a `title` notice: its own title and current address. */
+export type PageTitleReply = {title: string; url: string}
+
+export function isPageTitleReply(value: unknown): value is PageTitleReply {
+  const {title, url} = (value ?? {}) as {title?: unknown; url?: unknown}
+  return typeof title === 'string' && typeof url === 'string'
+}
 
 export function isPageRequest(message: unknown): message is PageRequest {
   const {type, url} = (message ?? {}) as {type?: unknown; url?: unknown}
@@ -72,7 +86,7 @@ export function isPageRequest(message: unknown): message is PageRequest {
 
 export function isPageNotice(message: unknown): message is PageNotice {
   const type = (message as {type?: unknown} | null)?.type
-  return type === 'cover' || type === 'recheck' || type === 'quiet'
+  return type === 'cover' || type === 'recheck' || type === 'quiet' || type === 'title'
 }
 
 export function sendToBackground(request: BackgroundRequest): Promise<unknown> {

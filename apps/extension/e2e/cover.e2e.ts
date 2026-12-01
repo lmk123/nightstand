@@ -17,9 +17,11 @@ import {
   addBookmark,
   clickText,
   hasText,
+  listItems,
   onboard,
   openSettings,
   setSwitch,
+  showTab,
   switchOn,
   sleep,
   submitUnlock,
@@ -1021,6 +1023,53 @@ describe.skipIf(!hasChrome)('covering and muting protected pages (Chrome)', () =
       await next.close()
       await page.close()
       await s.sw.evaluate((links) => chrome.storage.local.set({links}), links)
+    }
+  })
+
+  it("keeps covered pages' own titles in the vault's history, shown or not, loaded or not", async () => {
+    // Never shown.
+    const never = await s.browser.newPage()
+    await never.goto('http://example.com/titled?title=Covered%20chapter')
+    await waitCovered(never, true)
+    await sleep(2500)
+    await never.close()
+    // Never shown, closed while still loading.
+    const slow = await s.browser.newPage()
+    await slow.goto('http://example.com/slow?title=Covered%20slow&delay=8000', {waitUntil: 'domcontentloaded'})
+    await waitCovered(slow, true)
+    await sleep(3000)
+    expect(await slow.evaluate(() => document.readyState)).not.toBe('complete')
+    await slow.close()
+    // Never shown, its own <title> empty: no title rather than the cover's.
+    const untitled = await s.browser.newPage()
+    await untitled.goto('http://example.com/late-title?title=&delay=0')
+    await waitCovered(untitled, true)
+    await sleep(2500)
+    await untitled.close()
+    // Shown, then covered again (switched away from) before it finished loading:
+    // the look once loaded asks the covered page and keeps its title.
+    const shown = await s.browser.newPage()
+    await shown.goto('http://example.com/slow?title=Shown%20slow&delay=4000', {waitUntil: 'domcontentloaded'})
+    await waitCovered(shown, true)
+    await clickShow(shown)
+    await waitCovered(shown, false)
+    const other = await s.browser.newPage()
+    await other.goto('http://example.org/other')
+    await shown.bringToFront()
+    await waitCovered(shown, true)
+    await shown.waitForFunction(() => document.readyState === 'complete', {timeout: 10_000})
+    await sleep(2500)
+    await other.close()
+    await shown.close()
+
+    const p = await openPopup(s)
+    try {
+      expect(await submitUnlock(p, 'notes')).toBe(true)
+      await showTab(p, '历史')
+      for (const title of ['Covered chapter', 'Covered slow', 'Shown slow']) await waitText(p, title)
+      expect((await listItems(p)).join('\n')).not.toContain('新标签页')
+    } finally {
+      await p.close()
     }
   })
 

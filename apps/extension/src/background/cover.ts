@@ -1,6 +1,6 @@
 import {parsePrefs, type Prefs} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
-import type {PageNotice, PageReply, PageRequest} from '@/platform/messages'
+import {isPageTitleReply, type PageNotice, type PageReply, type PageRequest, type PageTitleReply} from '@/platform/messages'
 import {loadPrefs, STORAGE_KEYS} from '@/platform/storage'
 import {cached} from './cached'
 import {getMatcher, invalidateMatcher, isProtectedTab} from './cleaner'
@@ -83,15 +83,29 @@ async function covers(url: string | undefined): Promise<boolean> {
 }
 
 /**
- * May this tab's title be the cover's neutral one rather than the page's?
- * Covering is on and the user hasn't shown the tab (it may be covered
- * already, or about to be). For the history recorder, which then keeps no
- * title.
+ * Is covering on? Then a protected tab's title may be the cover's neutral
+ * one rather than the page's, even in a tab the user showed: the page covers
+ * itself again (leaving the window, idle) before the background hears of it.
+ * For the history recorder, which then asks the page script (`askPageTitle`).
  */
-export async function titleMayBeCovered(tabId: number): Promise<boolean> {
-  if (!(await getPrefs()).cover) return false
-  const state = await serial(async () => (mirror ??= await readTabs())[tabId])
-  return state !== 'shown'
+export async function coveringOn(): Promise<boolean> {
+  return (await getPrefs()).cover
+}
+
+/** How long the history recorder waits for a page script's title. */
+const TITLE_REPLY_MS = 1000
+
+/**
+ * The page's own title and address, from its page script (covered or not);
+ * undefined when there is none to ask (cut off by an update, a PDF) or it
+ * doesn't answer within `TITLE_REPLY_MS`.
+ */
+export async function askPageTitle(tabId: number): Promise<PageTitleReply | undefined> {
+  const notice: PageNotice = {type: 'title'}
+  const late = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), TITLE_REPLY_MS))
+  const asked = chrome.tabs.sendMessage(tabId, notice, {frameId: 0}).catch(() => undefined)
+  const reply: unknown = await Promise.race([asked, late])
+  return isPageTitleReply(reply) ? reply : undefined
 }
 
 /** Muting goes with the cover: with covering off, no page is ever shown, so it would never be undone. */

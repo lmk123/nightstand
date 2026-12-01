@@ -217,6 +217,76 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     await p.close()
   })
 
+  it('records a page still loading as soon as it has a title', async () => {
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/slow?title=Slow%20chapter&delay=8000', {waitUntil: 'domcontentloaded'})
+    await sleep(3000)
+    expect(await tab.evaluate(() => document.readyState)).not.toBe('complete')
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Slow chapter')
+    await p.close()
+  })
+
+  it('records a reload still loading, and the title a page settles on while loading', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    // Recorded at once as "Loading", then retitled before it finishes: the look once loaded replaces it.
+    await tab.goto('http://example.com/slow?title=Loading&later=Settled%20chapter&at=2500&delay=4000')
+    await sleep(2500)
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(2)
+    // A reload brings no URL update, nor a new title here; closed before it finishes, it is still a visit.
+    const reloaded = await s.browser.newPage()
+    await reloaded.goto('http://example.com/slow?title=Reloaded&delay=4000')
+    await sleep(2500)
+    await reloaded.reload({waitUntil: 'domcontentloaded'})
+    await sleep(3000)
+    expect(await reloaded.evaluate(() => document.readyState)).not.toBe('complete')
+    await reloaded.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(4)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Settled chapter')
+    expect((await listItems(p)).join('\n')).not.toContain('Loading')
+    await p.close()
+  })
+
+  it('settles a title taken while loading at the first look once loaded, even with no title then', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    // Recorded as "Loading" at once, untitled once loaded, then a title the page sets later.
+    await tab.goto('http://example.com/slow?title=Loading&later=&at=2500&delay=4000&then=%283%29%20Inbox&thenAt=7000')
+    await sleep(9000)
+    expect(await tab.title()).toBe('(3) Inbox')
+    await sleep(2000)
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+
+    const p = await openPopup(s)
+    expect(await submitUnlock(p, 'notes')).toBe(true)
+    await showTab(p, '历史')
+    await waitText(p, 'Loading')
+    expect((await listItems(p)).join('\n')).not.toContain('Inbox')
+    await p.close()
+  })
+
+  it('records an untitled page that loads a frame later, though the tab shows loading again', async () => {
+    await waitStorage(s, (snap) => trayItems(snap).length === 0)
+    const tab = await s.browser.newPage()
+    await tab.goto('http://example.com/framed?title=&src=%2Fstall%3Fdelay%3D8000&after=500')
+    await sleep(3000)
+    expect(await s.sw.evaluate(async () => (await chrome.tabs.query({url: 'http://example.com/framed*'}))[0]?.status)).toBe('loading')
+    await tab.close()
+    expect(trayItems(await storageSnapshot(s))).toHaveLength(1)
+  })
+
   it("never leaves the extension's own pages in history", async () => {
     const urls = await historyUrls(s)
     expect(urls.filter((u) => u.startsWith('chrome-extension://'))).toEqual([])

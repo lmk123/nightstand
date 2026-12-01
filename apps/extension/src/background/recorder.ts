@@ -1,8 +1,10 @@
 import {addressKey, hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
+import {isChromiumLike} from '@/lib/browser'
 import {serialQueue} from '@/lib/concurrency'
+import {t} from '@/platform/i18n'
 import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
 import {getMatcher, isOwnPage} from './cleaner'
-import {titleMayBeCovered} from './cover'
+import {askPageTitle, coveringOn} from './cover'
 
 /**
  * Keeps the vault's history while it is locked: each protected page a tab
@@ -15,14 +17,20 @@ import {titleMayBeCovered} from './cover'
  * server redirect ended, and its title arrives with tab updates (a visit
  * usually has none yet). A tab must stay on an address for `SETTLE_MS`
  * before it is recorded, which leaves out pages a script redirects away from
- * at once. Incognito tabs are never recorded.
+ * at once. It needn't have finished loading (images can take long): a page
+ * still loading is recorded once it has a title, and at `complete` without.
+ * Incognito tabs are never recorded.
+ *
+ * With covering on, the page's own title comes from its page script (see
+ * `pageTitle`).
  *
  * One record per navigation (a new document, a reload, a new address; not
  * a fragment change, see `startsVisit`): a page that changes its title later
  * (unread counts) is not visited again.
  * Its title only completes a visit recorded without one (a late title, or
- * the cover's), with a second record at the same time, which merges as a
- * title and not as a visit (see core `mergeVisits`).
+ * the cover's), or replaces one taken while loading at the first look after
+ * (a page may still change it while loading), with a second record at the
+ * same time, which merges as a title and not as a visit (see core `mergeVisits`).
  */
 
 const SETTLE_MS = 1500
@@ -43,6 +51,8 @@ interface Recorded {
   at: number
   /** The tab's navigation count when it was recorded. */
   navigation: number
+  /** Recorded while loading, not looked at since it finished. */
+  provisional: boolean
 }
 
 /** The last visit recorded per tab (in memory only). */
@@ -51,14 +61,68 @@ const lastRecorded = new Map<number, Recorded>()
 /** Each tab's address as of its last update (in memory only). */
 const addresses = new Map<number, string>()
 
+/**
+ * Per tab, the navigation whose URL update came (in memory only). Until a
+ * navigation commits, its tab keeps the last page's address and title.
+ */
+const committed = new Map<number, number>()
+
+/**
+ * Per tab, the navigation whose `complete` update came (in memory only): a
+ * frame loading later turns the tab back to `loading` with no update.
+ */
+const completed = new Map<number, number>()
+
 /** Every write of the tray goes through here: the popup never writes it. */
 const trayWrites = serialQueue()
 
-/** Chrome and Firefox show the address as the title of a page that has none. */
+/**
+ * Chrome and Firefox show the address as the title of a page that has none,
+ * with or without the scheme and partly unescaped (Chrome: `%20` but not
+ * `%28`), so both are compared fully unescaped.
+ */
 function realTitle(url: string, title: string | undefined): string {
   const text = (title ?? '').trim()
-  if (!text || isUntitled({url, title: text}) || text === url.replace(/^https?:\/\//, '')) return ''
+  if (!text || isUntitled({url, title: text})) return ''
+  const shown = unescaped(text)
+  if (shown === unescaped(url) || shown === unescaped(url.replace(/^https?:\/\//, ''))) return ''
   return text
+}
+
+function unescaped(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run)
+    } catch {
+      return run
+    }
+  })
+}
+
+/**
+ * Is a loading tab on its current navigation's page yet? Its URL update says
+ * so. Chromium sends none for a reload (or the same address again), only
+ * `loading` once it commits; until then `pendingUrl` holds that same address.
+ */
+function onNewPage(tabId: number, tab: chrome.tabs.Tab, navigation: number): boolean {
+  if (committed.get(tabId) === navigation) return true
+  return isChromiumLike && tab.pendingUrl === undefined && tab.url === addresses.get(tabId)
+}
+
+/**
+ * The page's title as the tab shows it, or, with covering on (the tab may
+ * carry the cover's neutral title instead), as its page script knows it.
+ * With no answer (a PDF, a page script cut off by an update), or one from a
+ * page at another address (the history API moved it on meanwhile), the
+ * tab's title, read along with `url`, goes, unless it is the cover's. A
+ * covered page never shown that sets its title by script once settled still
+ * goes without one: the cover masks it before the tab reports it.
+ */
+async function pageTitle(tabId: number, url: string, tabTitle: string | undefined): Promise<string> {
+  if (!(await coveringOn())) return tabTitle ?? ''
+  const reply = await askPageTitle(tabId)
+  if (reply && addressKey(reply.url) === addressKey(url)) return reply.title
+  return tabTitle === t('coverTitle') ? '' : (tabTitle ?? '')
 }
 
 async function record(tabId: number): Promise<void> {
@@ -66,8 +130,10 @@ async function record(tabId: number): Promise<void> {
   const navigation = navigations.get(tabId)
   if (navigation === undefined) return
   const tab = await chrome.tabs.get(tabId).catch(() => undefined)
-  // Still loading: its `complete` update schedules it again.
-  if (!tab || tab.incognito || tab.status === 'loading') return
+  if (!tab || tab.incognito) return
+  const loading = tab.status === 'loading' && completed.get(tabId) !== navigation
+  // Not on the new page yet: its URL update, title or `complete` schedules it again.
+  if (loading && !onNewPage(tabId, tab, navigation)) return
   const url = tab.url
   if (!url || isOwnPage(url) || !hostOf(url)) return
   const matcher = await getMatcher()
@@ -75,14 +141,25 @@ async function record(tabId: number): Promise<void> {
   const stamp = await loadStamp()
   // No key yet (a vault from an older build not unlocked since): nothing to seal with.
   if (!stamp) return
-  // While covered the tab carries the cover's neutral title, not the page's.
-  const title = (await titleMayBeCovered(tabId)) ? '' : realTitle(url, tab.title)
   const last = lastRecorded.get(tabId)
   const same = last?.navigation === navigation ? last : undefined
-  // Same navigation: only a title for a visit recorded without one.
-  if (same && (addressKey(same.url) !== addressKey(url) || same.title || !title)) return
+  if (same && addressKey(same.url) !== addressKey(url)) return
+  // The first look once loaded settles one taken while loading, title or not:
+  // a title the page sets later (an unread count) never replaces it.
+  const settling = same?.provisional === true && !loading
+  // Same navigation: only a title for a visit recorded without one, or a new
+  // one as it settles. Decided before asking the page script, which takes time.
+  if (same?.title && !settling) return
+  const title = realTitle(url, await pageTitle(tabId, url, tab.title))
+  // No title yet: a title update or `complete` schedules it again.
+  if (loading && !title) return
+  if (same) {
+    if (settling) same.provisional = false
+    if (!title || title === same.title) return
+  }
   const visit = {url, title, at: same?.at ?? Date.now()}
-  lastRecorded.set(tabId, {...visit, navigation})
+  // Closed meanwhile (the page script's answer takes up to a second): its record still goes.
+  if (navigations.has(tabId)) lastRecorded.set(tabId, {...visit, navigation, provisional: loading})
   const item = await sealTrayRecord(stamp, visit)
   // Past `TRAY_MAX_PAGES` the oldest page goes (see core `tray-pages.ts`).
   await trayWrites(() => appendToTray(item))
@@ -94,9 +171,25 @@ function schedule(tabId: number): void {
     tabId,
     setTimeout(() => {
       timers.delete(tabId)
-      record(tabId).catch(console.error)
+      look(tabId)
     }, SETTLE_MS)
   )
+}
+
+/** Per tab, the last look queued (in memory only). */
+const looks = new Map<number, Promise<void>>()
+
+/**
+ * One look at a time per tab: `record` waits (up to a second on the
+ * page script) before it reads `lastRecorded`, and two overlapping looks would
+ * each take the visit for a new one.
+ */
+function look(tabId: number): void {
+  const run = (looks.get(tabId) ?? Promise.resolve()).then(() => record(tabId)).catch(console.error)
+  looks.set(tabId, run)
+  void run.then(() => {
+    if (looks.get(tabId) === run) looks.delete(tabId)
+  })
 }
 
 /** Drops the records the popup has merged into the vault. */
@@ -121,8 +214,13 @@ function startsVisit(tabId: number, change: chrome.tabs.OnUpdatedInfo): boolean 
 
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (startsVisit(tabId, change)) navigations.set(tabId, (navigations.get(tabId) ?? 0) + 1)
-  if (change.url !== undefined) addresses.set(tabId, change.url)
-  if (change.status === 'complete' || change.url !== undefined) schedule(tabId)
+  if (change.url !== undefined) {
+    addresses.set(tabId, change.url)
+    committed.set(tabId, navigations.get(tabId) ?? 0)
+  }
+  if (change.status === 'complete') completed.set(tabId, navigations.get(tabId) ?? 0)
+  // `loading` too: a reload has no URL update, and its page may keep its title.
+  if (change.status !== undefined || change.url !== undefined) schedule(tabId)
   // A title alone never pushes back a pending record: a page whose title
   // keeps changing (an unread count blinking) would never be recorded. With
   // none pending it may complete a visit recorded without one.
@@ -131,7 +229,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 
 // A page loaded out of sight (prerendered) swapped in under a new tab id: a navigation of its own.
 chrome.tabs.onReplaced.addListener((addedTabId) => {
-  navigations.set(addedTabId, (navigations.get(addedTabId) ?? 0) + 1)
+  const navigation = (navigations.get(addedTabId) ?? 0) + 1
+  navigations.set(addedTabId, navigation)
+  committed.set(addedTabId, navigation)
   schedule(addedTabId)
 })
 
@@ -141,4 +241,6 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   lastRecorded.delete(tabId)
   navigations.delete(tabId)
   addresses.delete(tabId)
+  committed.delete(tabId)
+  completed.delete(tabId)
 })

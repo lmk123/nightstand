@@ -15,11 +15,18 @@
 // icon (shown on the button, so the user sees what covered the page), never
 // the vault, and sends nothing anywhere except "shown"/"covered" (and "is it
 // playing?") for its own tab, with the page's own address, to the
-// background. On any other page it removes its pre-load hiding as soon as
+// background, and its own title when the background asks (for the vault's
+// history, which a covered tab's neutral title can't give). On any other page it removes its pre-load hiding as soon as
 // the lookup answers and then stays idle.
 import {createMatcher, defaultPrefs, parseDecoyConfig, parsePrefs, type IconSet, type UrlMatcher} from '@nightstand/core'
 import {t} from '@/platform/i18n'
-import {isPageNotice, type PageReply, type PageRequest, type PageRequestBody} from '@/platform/messages'
+import {
+  isPageNotice,
+  type PageReply,
+  type PageRequest,
+  type PageRequestBody,
+  type PageTitleReply
+} from '@/platform/messages'
 import {loadLinks, loadPrefsAndIndex, STORAGE_KEYS} from '@/platform/storage'
 import {isChromiumLike} from '@/lib/browser'
 import {createIcon} from './cover-icons'
@@ -315,7 +322,7 @@ export default function main(): boolean {
   // never capture the real icon again.
   // Tab title: the page's own while shown, a neutral one while covered.
   let pageTitle: string | null = null
-  let ownTitle: HTMLTitleElement | null = null
+  let createdTitle: HTMLTitleElement | null = null
 
   function setPageTitle(title: string | null): void {
     pageTitle = title
@@ -330,16 +337,36 @@ export default function main(): boolean {
     const existing = document.querySelector('title')
     document.title = neutralTitle
     // With no <title> yet, the setter creates one (once there is a <head>).
-    if (!existing) ownTitle = document.querySelector('title')
+    if (!existing) createdTitle = document.querySelector('title')
   }
 
   function restoreTitle(): void {
     // The <title> Nightstand created goes, unless the page has since set a
     // title of its own (the setter wrote it into that same element).
-    if (ownTitle && !pageTitle) ownTitle.remove()
+    if (createdTitle && !pageTitle) createdTitle.remove()
     else if (pageTitle !== null && document.title === neutralTitle) document.title = pageTitle
-    ownTitle = null
+    createdTitle = null
     setPageTitle(null)
+  }
+
+  /**
+   * The page's own title, for the history recorder's `title` notice. While
+   * covered that is the one `maskTitle` took; when the page had none yet,
+   * its `<title>` may have been parsed after the one Nightstand created
+   * (which `document.title` reads, so `maskTitle` never saw it). A `<title>`
+   * holding the neutral title is skipped: the page's own empty one (masking
+   * wrote into it), or one a replaced copy created.
+   */
+  function ownPageTitle(): string {
+    if (state !== 'covered') return document.title
+    if (pageTitle) return pageTitle
+    for (const element of document.getElementsByTagName('title')) {
+      if (element instanceof HTMLTitleElement && element !== createdTitle) {
+        const text = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
+        if (text !== neutralTitle) return text
+      }
+    }
+    return ''
   }
 
   // While covered: keep the title masked and the cover attached, whatever
@@ -659,8 +686,12 @@ export default function main(): boolean {
   window.addEventListener('pagehide', onPageHide)
   window.addEventListener('pageshow', onPageShow)
 
-  const onNotice = (message: unknown, _sender: unknown, respond: () => void) => {
+  const onNotice = (message: unknown, _sender: unknown, respond: (reply?: PageTitleReply) => void) => {
     if (!isPageNotice(message)) return
+    if (message.type === 'title') {
+      respond({title: ownPageTitle(), url: location.href})
+      return
+    }
     // An answer tells the background a page script is here (see its `notify`).
     respond()
     if (message.type === 'cover') {
