@@ -353,8 +353,9 @@ export default function main(): boolean {
    * The page's own title, for the history recorder's `title` notice. While
    * covered that is the one `maskTitle` took; when the page had none yet,
    * its `<title>` may have been parsed after the one Nightstand created
-   * (which `document.title` reads, so `maskTitle` never saw it). A page's
-   * empty `<title>` holds the neutral title itself: that is no title.
+   * (which `document.title` reads, so `maskTitle` never saw it). A `<title>`
+   * holding the neutral title is skipped: the page's own empty one (masking
+   * wrote into it), or one a replaced copy created.
    */
   function ownPageTitle(): string {
     if (state !== 'covered') return document.title
@@ -362,7 +363,7 @@ export default function main(): boolean {
     for (const element of document.getElementsByTagName('title')) {
       if (element instanceof HTMLTitleElement && element !== createdTitle) {
         const text = (element.textContent ?? '').replace(/\s+/g, ' ').trim()
-        return text === neutralTitle ? '' : text
+        if (text !== neutralTitle) return text
       }
     }
     return ''

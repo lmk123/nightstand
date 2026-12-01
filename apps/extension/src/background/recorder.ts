@@ -78,13 +78,14 @@ const trayWrites = serialQueue()
 
 /**
  * Chrome and Firefox show the address as the title of a page that has none,
- * partly unescaped (Chrome: `%20` but not `%28`), so both are compared fully
- * unescaped.
+ * with or without the scheme and partly unescaped (Chrome: `%20` but not
+ * `%28`), so both are compared fully unescaped.
  */
 function realTitle(url: string, title: string | undefined): string {
   const text = (title ?? '').trim()
   if (!text || isUntitled({url, title: text})) return ''
-  if (unescaped(text) === unescaped(url.replace(/^https?:\/\//, ''))) return ''
+  const shown = unescaped(text)
+  if (shown === unescaped(url) || shown === unescaped(url.replace(/^https?:\/\//, ''))) return ''
   return text
 }
 
@@ -140,22 +141,25 @@ async function record(tabId: number): Promise<void> {
   const stamp = await loadStamp()
   // No key yet (a vault from an older build not unlocked since): nothing to seal with.
   if (!stamp) return
+  const last = lastRecorded.get(tabId)
+  const same = last?.navigation === navigation ? last : undefined
+  if (same && addressKey(same.url) !== addressKey(url)) return
+  // The first look once loaded settles one taken while loading, title or not:
+  // a title the page sets later (an unread count) never replaces it.
+  const settling = same?.provisional === true && !loading
+  // Same navigation: only a title for a visit recorded without one, or a new
+  // one as it settles. Decided before asking the page script, which takes time.
+  if (same?.title && !settling) return
   const title = realTitle(url, await pageTitle(tabId, url, tab.title))
   // No title yet: a title update or `complete` schedules it again.
   if (loading && !title) return
-  const last = lastRecorded.get(tabId)
-  const same = last?.navigation === navigation ? last : undefined
   if (same) {
-    if (addressKey(same.url) !== addressKey(url)) return
-    // The first look once loaded settles one taken while loading, title or not:
-    // a title the page sets later (an unread count) never replaces it.
-    const settling = same.provisional && !loading
     if (settling) same.provisional = false
-    // Same navigation: only a title for a visit recorded without one, or a new one as it settles.
-    if (!title || title === same.title || (same.title && !settling)) return
+    if (!title || title === same.title) return
   }
   const visit = {url, title, at: same?.at ?? Date.now()}
-  lastRecorded.set(tabId, {...visit, navigation, provisional: loading})
+  // Closed meanwhile (the page script's answer takes up to a second): its record still goes.
+  if (navigations.has(tabId)) lastRecorded.set(tabId, {...visit, navigation, provisional: loading})
   const item = await sealTrayRecord(stamp, visit)
   // Past `TRAY_MAX_PAGES` the oldest page goes (see core `tray-pages.ts`).
   await trayWrites(() => appendToTray(item))
