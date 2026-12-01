@@ -110,13 +110,25 @@ function unescaped(text: string): string {
   })
 }
 
-/** `text` with the host it starts with (after an optional scheme) in the URL parser's ASCII form. */
+/**
+ * `text` with each Unicode label of the host it starts with (after an optional
+ * scheme) in punycode. Only those labels change: the URL parser would also
+ * lowercase the rest and drop a default port, and a real title such as `NAS`
+ * for `http://nas/` must stay a title.
+ */
 function withAsciiHost(text: string): string {
-  const [, scheme = '', host = '', rest = ''] = /^(https?:\/\/)?([^/?#]*)(.*)$/is.exec(text) ?? []
+  const [, scheme = '', host = '', rest = ''] = /^(https?:\/\/)?([^/?#:]*)(.*)$/is.exec(text) ?? []
+  return scheme + host.split('.').map(asciiLabel).join('.') + rest
+}
+
+function asciiLabel(label: string): string {
+  // Letters, digits and hyphens with at least one non-ASCII character.
+  if (!/^[\p{L}\p{M}\p{N}-]+$/u.test(label) || !/[^\p{ASCII}]/u.test(label)) return label
   try {
-    return scheme + new URL(`http://${host}`).host + rest
+    const ascii = new URL(`http://${label}`).hostname
+    return ascii.includes('.') ? label : ascii
   } catch {
-    return text
+    return label
   }
 }
 

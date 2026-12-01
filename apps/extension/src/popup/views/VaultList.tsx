@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal, Star, Trash2, X} from 'lucide-react'
 import {coverageOf, findBookmark, hostOf, searchByText, type Bookmark, type HistoryItem, type VaultData} from '@nightstand/core'
 import {cn} from 'cn'
@@ -25,7 +25,9 @@ type Row = {key: string; bookmark: Bookmark; item?: undefined} | {key: string; i
  */
 function showCutOffTitle(row: HTMLElement): void {
   const text = row.querySelector<HTMLElement>('[data-row-title]')
-  if (text && text.scrollWidth > text.clientWidth) row.title = text.textContent ?? ''
+  // Not a row (the row's own buttons carry a `title` React set): leave it.
+  if (!text) return
+  if (text.scrollWidth > text.clientWidth) row.title = text.textContent ?? ''
   else row.removeAttribute('title')
 }
 
@@ -88,12 +90,17 @@ export function VaultList({
   const access = usePageAccess()
   const showCoverNotice = !skipCoverNotice || access !== true
   const total = tab === 'bookmarks' ? data.bookmarks.length : data.history.length
+  // The names the list shows, worked out once per change of the data rather
+  // than for every item at each keystroke of a search.
+  const items: readonly (Bookmark | HistoryItem)[] = tab === 'bookmarks' ? data.bookmarks : data.history
+  const titles = useMemo(() => new Map(items.map((item) => [item, itemTitle(item)])), [items])
+  const shownTitle = useCallback((item: Bookmark | HistoryItem) => titles.get(item) ?? itemTitle(item), [titles])
   const visible = useMemo<Row[]>(
     () =>
       tab === 'bookmarks'
-        ? searchByText(data.bookmarks, query, itemTitle).map((bookmark) => ({key: bookmark.id, bookmark}))
-        : searchByText(data.history, query, itemTitle).map((item) => ({key: item.url, item})),
-    [tab, data.bookmarks, data.history, query]
+        ? searchByText(data.bookmarks, query, shownTitle).map((bookmark) => ({key: bookmark.id, bookmark}))
+        : searchByText(data.history, query, shownTitle).map((item) => ({key: item.url, item})),
+    [tab, data.bookmarks, data.history, query, shownTitle]
   )
   // Opening a site is never a single click: a stray click on a shared screen
   // must not load it. A click (or the arrow keys) only selects a row; its
@@ -119,7 +126,7 @@ export function VaultList({
   // A render can cut off or uncover the hovered row's title with the pointer
   // still on it (selecting the row sets it bold): check again.
   useLayoutEffect(() => {
-    const hovered = listRef.current?.querySelector<HTMLElement>('li > button:hover')
+    const hovered = listRef.current?.querySelector<HTMLElement>('[data-row]:hover')
     if (hovered) showCutOffTitle(hovered)
   })
 
@@ -246,7 +253,7 @@ export function VaultList({
           {visible.map((row) => {
             const isSelected = row.key === selected?.key
             const url = row.bookmark?.url ?? row.item!.url
-            const title = itemTitle(row.bookmark ?? row.item!)
+            const title = shownTitle(row.bookmark ?? row.item!)
             const coverage = row.bookmark ? coverageOf(data.rules, url) : null
             const paused = coverage === 'paused'
             return (
@@ -260,6 +267,7 @@ export function VaultList({
               >
                 <button
                   type="button"
+                  data-row
                   className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
                   onMouseEnter={(e) => showCutOffTitle(e.currentTarget)}
                   onClick={(e) => {

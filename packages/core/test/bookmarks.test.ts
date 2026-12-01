@@ -70,7 +70,13 @@ describe('isUntitled', () => {
     expect(isUntitled({url, title: 'https://例子.测试/a b'})).toBe(true)
     expect(isUntitled({url: 'https://xn--fsqu00a.xn--0zwm56d/', title: '例子.测试'})).toBe(true)
     expect(isUntitled({url: 'https://www.xn--fsqu00a.xn--0zwm56d:8443/', title: 'www.例子.测试:8443/'})).toBe(true)
+    expect(isUntitled({url: 'https://xn--fsqu00a.xn--0zwm56d:80/a', title: '例子.测试:80/a'})).toBe(true)
     expect(isUntitled({url, title: '例子'})).toBe(false)
+  })
+  it('is false for a real title that matches the host only when lowercased', () => {
+    expect(isUntitled({url: 'http://nas/', title: 'NAS'})).toBe(false)
+    expect(isUntitled({url: 'http://jenkins/', title: 'Jenkins'})).toBe(false)
+    expect(isUntitled({url: 'http://nas/', title: 'nas'})).toBe(true)
   })
   it('is false for a real title, even one that mentions the site', () => {
     expect(isUntitled({url: 'https://example.com/', title: 'Example'})).toBe(false)
