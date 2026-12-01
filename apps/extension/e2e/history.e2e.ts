@@ -28,9 +28,13 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
   })
 
   it('moves existing history into the vault when sites are protected', async () => {
+    const long = 'A chapter title far too long to fit on one row of the list'
     for (const url of [
       'http://example.com/a?title=Alpha',
       'http://www.example.com/b?title=Beta',
+      // The test server's default title is the address (host, path): untitled.
+      'http://example.com/c',
+      `http://example.com/d?title=${encodeURIComponent(long)}`,
       'http://evil-example.com/',
       'http://example.org/x?q=1',
       'http://example.org/y'
@@ -48,8 +52,25 @@ describe.skipIf(!hasChrome)('history cleanup and panic (Chrome)', () => {
     // Kept in the vault's own history instead, newest first.
     await showTab(p, '历史')
     await waitText(p, 'Beta')
-    const [newest, older, ...rest] = await listItems(p)
-    expect([newest, older, rest]).toEqual([expect.stringContaining('Beta'), expect.stringContaining('Alpha'), []])
+    expect(await listItems(p)).toEqual([
+      expect.stringContaining(long),
+      expect.stringContaining('未命名'),
+      expect.stringContaining('Beta'),
+      expect.stringContaining('Alpha')
+    ])
+    expect((await listItems(p)).join('\n')).not.toContain('example')
+    // Search matches the name the list shows, not the address-like title behind it.
+    await clearAndType(p, 'label input', '未命名')
+    await p.waitForFunction(() => document.querySelectorAll('ul li').length === 1)
+    expect(await listItems(p)).toEqual([expect.stringContaining('未命名')])
+    await clearAndType(p, 'label input', '')
+    await p.waitForFunction(() => document.querySelectorAll('ul li').length === 4)
+    // A tooltip repeats a title the ellipsis cuts off, and only then.
+    const rowTitle = () => p.$$eval('ul li > button:first-child', (rows) => rows.map((row) => row.getAttribute('title')))
+    await p.hover('ul li:nth-child(1) > button')
+    expect((await rowTitle())[0]).toBe(long)
+    await p.hover('ul li:nth-child(3) > button')
+    expect((await rowTitle())[2]).toBeNull()
     await showTab(p, '书签')
     await addBookmark(p, 'http://example.org/x?q=1', 'exact')
     expect(await historyUrls(s)).toEqual(['http://evil-example.com/', 'http://example.org/y'])

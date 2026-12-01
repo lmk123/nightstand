@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import {AppWindow, Lock, Pause, Pencil, Play, Plus, Search, SlidersHorizontal, Star, Trash2, X} from 'lucide-react'
 import {coverageOf, findBookmark, hostOf, searchByText, type Bookmark, type HistoryItem, type VaultData} from '@nightstand/core'
 import {cn} from 'cn'
@@ -19,17 +19,17 @@ export type VaultTab = 'bookmarks' | 'history'
 
 type Row = {key: string; bookmark: Bookmark; item?: undefined} | {key: string; item: HistoryItem; bookmark?: undefined}
 
-/** Row buttons that only show on hover / focus, or always on the selected row. */
 /**
  * A row's tooltip repeats its title (never the URL), and only when the
  * ellipsis cuts it off; set on hover since that depends on the laid-out width.
  */
-function showCutOffTitle(row: HTMLElement, title: string): void {
+function showCutOffTitle(row: HTMLElement): void {
   const text = row.querySelector<HTMLElement>('[data-row-title]')
-  if (text && text.scrollWidth > text.clientWidth) row.title = title
+  if (text && text.scrollWidth > text.clientWidth) row.title = text.textContent ?? ''
   else row.removeAttribute('title')
 }
 
+/** Row buttons that only show on hover / focus, or always on the selected row. */
 function rowButtonClass(selected: boolean, alwaysShown = false): string {
   return cn(
     'rounded-lg',
@@ -91,8 +91,8 @@ export function VaultList({
   const visible = useMemo<Row[]>(
     () =>
       tab === 'bookmarks'
-        ? searchByText(data.bookmarks, query).map((bookmark) => ({key: bookmark.id, bookmark}))
-        : searchByText(data.history, query).map((item) => ({key: item.url, item})),
+        ? searchByText(data.bookmarks, query, itemTitle).map((bookmark) => ({key: bookmark.id, bookmark}))
+        : searchByText(data.history, query, itemTitle).map((item) => ({key: item.url, item})),
     [tab, data.bookmarks, data.history, query]
   )
   // Opening a site is never a single click: a stray click on a shared screen
@@ -115,6 +115,13 @@ export function VaultList({
   useEffect(() => {
     listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({block: 'nearest'})
   }, [selected])
+
+  // A render can cut off or uncover the hovered row's title with the pointer
+  // still on it (selecting the row sets it bold): check again.
+  useLayoutEffect(() => {
+    const hovered = listRef.current?.querySelector<HTMLElement>('li > button:hover')
+    if (hovered) showCutOffTitle(hovered)
+  })
 
   function open(row: Row) {
     if (row.bookmark) onOpenBookmark(row.bookmark)
@@ -254,7 +261,7 @@ export function VaultList({
                 <button
                   type="button"
                   className="focus-visible:ring-ring/50 flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-[10px] px-2 text-left outline-none focus-visible:ring-2"
-                  onMouseEnter={(e) => showCutOffTitle(e.currentTarget, title)}
+                  onMouseEnter={(e) => showCutOffTitle(e.currentTarget)}
                   onClick={(e) => {
                     setSelectedKey(row.key)
                     // A mouse click hands focus back to the search box, where ↑↓ and ↵

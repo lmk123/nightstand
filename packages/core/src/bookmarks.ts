@@ -70,26 +70,54 @@ export function editBookmark(bookmark: Bookmark, patch: BookmarkInput): Bookmark
  * host (or the URL) as their title; those count as untitled too, so the list
  * never shows a domain without needing a stored-data migration. Chrome and
  * Firefox show the address as the title of a page that has none, with or
- * without the scheme and partly unescaped (Chrome: `%20` but not `%28`), so
- * the address is compared fully unescaped, with or without the scheme and a
- * trailing slash.
+ * without the scheme, partly unescaped (Chrome: `%20` but not `%28`) and
+ * with an internationalized host in Unicode, so the address is compared fully
+ * unescaped and with the title's host in its ASCII (punycode) form, with or
+ * without the scheme and a trailing slash.
  */
 export function isUntitled(item: {url: string; title: string}): boolean {
   const title = item.title.trim()
   if (title === '' || title === hostOf(item.url)) return true
-  const shown = unescaped(title).replace(/\/$/, '')
   const address = unescaped(item.url).replace(/\/$/, '')
-  return shown === address || shown === address.replace(/^https?:\/\//i, '')
+  const forms = [address, address.replace(/^https?:\/\//i, '')]
+  const shown = unescaped(title).replace(/\/$/, '')
+  return forms.includes(shown) || forms.includes(withAsciiHost(shown))
 }
 
+/**
+ * Every run of `%xx` decoded, one UTF-8 sequence at a time: a byte that is not
+ * part of a valid sequence stays escaped, as the browser leaves it.
+ */
 function unescaped(text: string): string {
   return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
-    try {
-      return decodeURIComponent(run)
-    } catch {
-      return run
+    const bytes = run.match(/%[0-9a-f]{2}/gi)!
+    let out = ''
+    for (let i = 0; i < bytes.length; ) {
+      // A UTF-8 sequence is 1 to 4 bytes; the longest window that decodes wins.
+      let length = Math.min(4, bytes.length - i)
+      for (; length > 0; length--) {
+        try {
+          out += decodeURIComponent(bytes.slice(i, i + length).join(''))
+          break
+        } catch {
+          // Not a whole sequence: try a shorter one.
+        }
+      }
+      if (length === 0) out += bytes[i++]
+      else i += length
     }
+    return out
   })
+}
+
+/** `text` with the host it starts with (after an optional scheme) in the URL parser's ASCII form. */
+function withAsciiHost(text: string): string {
+  const [, scheme = '', host = '', rest = ''] = /^(https?:\/\/)?([^/?#]*)(.*)$/is.exec(text) ?? []
+  try {
+    return scheme + new URL(`http://${host}`).host + rest
+  } catch {
+    return text
+  }
 }
 
 /** Identity used to detect duplicate bookmarks (and history items): the normalized address. */
@@ -128,12 +156,20 @@ export function combineBookmarks(keep: Bookmark, other: Bookmark): Bookmark {
   return out
 }
 
-/** Case-insensitive search over title and URL; every whitespace-separated term must match. */
-export function searchByText<T extends {url: string; title: string}>(items: readonly T[], query: string): T[] {
+/**
+ * Case-insensitive search over title and URL; every whitespace-separated term
+ * must match. `titleOf` gives the title the UI shows (e.g. its "untitled" name),
+ * so a search matches what the list displays.
+ */
+export function searchByText<T extends {url: string; title: string}>(
+  items: readonly T[],
+  query: string,
+  titleOf: (item: T) => string = (item) => item.title
+): T[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return [...items]
   return items.filter((item) => {
-    const haystack = `${item.title}\n${item.url}`.toLowerCase()
+    const haystack = `${titleOf(item)}\n${item.url}`.toLowerCase()
     return terms.every((term) => haystack.includes(term))
   })
 }
