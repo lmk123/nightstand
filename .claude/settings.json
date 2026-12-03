@@ -8,7 +8,7 @@
     "chrome-devtools-mcp@claude-plugins-official": false,
     "lean-context@lmk123": true,
     "devflow@lmk123": true,
-    "feedback@lmk123": true
+    "lmk-feedback@lmk123": true
   },
   "extraKnownMarketplaces": {
     "lmk123": {
