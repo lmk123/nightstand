@@ -12,10 +12,10 @@
   - 给 Chrome 的 zip：`apps/extension/dist/nightstand-X.Y.Z-chromium.zip`
   - 商店图片输出目录：`apps/extension/dist/store`（每次打包前先删掉）
   - 截图张数由 `apps/extension/store/copy.ts` 的 `shots` 决定，要保持在 5 张以内
-- 其他浏览器的包（只作为 release 附件）：`cd apps/extension && pnpm exec extension build --browser firefox --zip` → `apps/extension/dist/nightstand-X.Y.Z-firefox.zip`
+- 其他浏览器的包（只作为 release 附件）：`pnpm --filter @nightstand/extension run build:firefox --zip` → `apps/extension/dist/nightstand-X.Y.Z-firefox.zip`
 - GitHub release：标题 `Nightstand X.Y.Z`；附件是 chromium zip、firefox zip 和商店签名的 crx
   - 说明的格式：英文在前、中文在后，用 `---` 分隔；英文分 New / Fixes / Install，中文分 新功能 / 修复 / 安装；格式和措辞参考 v0.5.1
-  - 每次都写一句更新会不会请求新权限（“Updating from X.Y.Z asks for no new permission.” / “从 X.Y.Z 更新不会请求新权限。”）；请求新权限的，说明为什么需要，参考 v0.2.0
+  - 每次都写一句更新会不会请求新权限（“Updating from <上一个版本> asks for no new permission.” / “从 <上一个版本> 更新不会请求新权限。”，写的是上一个版本号，例如 0.5.1 里写 0.5.0）；请求新权限的，说明为什么需要，参考 v0.2.0
   - 安装一节除了商店链接，还写从源码构建：英文链到 README 的 Development 一节，中文链到 `README.zh-CN.md` 的「开发」一节
 - 商店签名的 crx：`apps/extension/dist/nightstand-X.Y.Z-chromewebstore.crx`
 - chrome-devtools MCP 的 `filePath`（snapshot、下载 crx 用的临时 json）：写在 `apps/extension/dist/` 下，用完删掉
