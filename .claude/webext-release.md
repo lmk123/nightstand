@@ -13,7 +13,7 @@
   - 商店图片输出目录：`apps/extension/dist/store`（每次打包前先删掉）
   - 截图张数由 `apps/extension/store/copy.ts` 的 `shots` 决定，要保持在 5 张以内
 - 其他浏览器的包（只作为 release 附件）：`pnpm --filter @nightstand/extension run build:firefox --zip` → `apps/extension/dist/nightstand-X.Y.Z-firefox.zip`
-- GitHub release：标题 `Nightstand X.Y.Z`；附件是 chromium zip、firefox zip 和商店签名的 crx
+- GitHub release：标题 `Nightstand X.Y.Z`；建 release 时附 chromium zip 和 firefox zip，商店签名的 crx 在提交审核、下载后再附上
   - 说明的格式：英文在前、中文在后，用 `---` 分隔；英文分 New / Fixes / Install，中文分 新功能 / 修复 / 安装；格式和措辞参考 v0.5.1
   - 每次都写一句更新会不会请求新权限（“Updating from <上一个版本> asks for no new permission.” / “从 <上一个版本> 更新不会请求新权限。”，写的是上一个版本号，例如 0.5.1 里写 0.5.0）；请求新权限的，说明为什么需要，参考 v0.2.0
   - 安装一节除了商店链接，还写从源码构建：英文链到 README 的 Development 一节，中文链到 `README.zh-CN.md` 的「开发」一节
@@ -36,6 +36,7 @@
 | 中文（台湾） – zh-TW | `apps/extension/store/description.zh_TW.txt` | `apps/extension/dist/store/zh_TW/` |
 | 日语 – ja | `apps/extension/store/description.ja.txt` | `apps/extension/dist/store/ja/` |
 
+- 截图目录里只按编号上传 `screenshot-<n>-<名称>.png`；同目录的 `promo-*.png` 是宣传图块，不是截图
 - 宣传图块：`apps/extension/dist/store/en/promo-small-440x280.png`、`apps/extension/dist/store/en/promo-marquee-1400x560.png`；只有图上的文案或伪装界面变了才需要换
 
 ### 隐私权
