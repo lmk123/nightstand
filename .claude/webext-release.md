@@ -4,7 +4,7 @@
 
 ## 仓库
 
-- 版本号所在文件：`apps/extension/src/manifest.json`、`apps/extension/package.json`、`packages/core/package.json`（`git grep` 还会列出 `packages/core/test/fixtures/` 里的 `"version": 1`，那是备份格式的版本，不改）
+- 版本号所在文件：`apps/extension/src/manifest.json`、`apps/extension/package.json`、`packages/core/package.json`（`git grep` 还会列出 `packages/core/test/fixtures/` 里备份格式的 version 字段，值是 1，不改）
 - 发版提交：直接推到 `main`（`origin`），不开 PR
 - 提交信息：`chore: release X.Y.Z`；tag：`vX.Y.Z`，tag 说明：`Nightstand X.Y.Z`
 - 检查命令：`pnpm lint && pnpm type-check && pnpm test`；要放后台跑的：`pnpm test:e2e`（约 2 分钟）
