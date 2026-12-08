@@ -6,7 +6,8 @@
   ],
   "enabledPlugins": {
     "chrome-devtools-mcp@claude-plugins-official": false,
-    "lean-context@lmk123": true
+    "lean-context@lmk123": true,
+    "webext@lmk123": true
   },
   "extraKnownMarketplaces": {
     "lmk123": {
