@@ -46,7 +46,7 @@ export async function openSession(stored: StoredVault, dek: CryptoKey): Promise<
 
 /** The match table for `data`, and whether it differs from what is stored. */
 async function rebuildIndex(session: Session, data: VaultData): Promise<{index: MatchTable; changed: boolean}> {
-  const index = await buildMatchTable(data.rules, session.salt)
+  const index = await buildMatchTable(data.rules, session.salt, data.keywords)
   return {index, changed: !session.index || !sameMatchTable(session.index, index)}
 }
 

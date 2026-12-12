@@ -1,10 +1,12 @@
 import {describe, expect, it} from 'vitest'
 import {
   addBookmark,
+  addKeyword,
   addRule,
   addVisits,
   clearHistory,
   createBookmark,
+  createKeywordRule,
   createRule,
   emptyVaultData,
   generateTrayKey,
@@ -16,11 +18,14 @@ import {
   recordOpen,
   removeBookmark,
   removeHistoryItem,
+  removeKeyword,
+  removeKeywordImpact,
   removeRule,
   removeRuleImpact,
   replaceBookmark,
   ruleKey,
   setBookmarkIcons,
+  setKeywordPaused,
   setPausedFor,
   setRulePaused,
   updateSettings,
@@ -141,6 +146,17 @@ describe('mergeTrayRecords', () => {
     expect(data.trayMerged).toEqual(['a', 'b'])
   })
 
+  it('merges records whose title a keyword rule matches, whatever their address', () => {
+    const titled = {id: 't', visit: {url: 'https://other.example.net/p', title: 'Weekly ＳＥＣＲＥＴ notes', at: NOW + 3}}
+    const untitled = {id: 'u', visit: {url: 'https://other.example.net/q', title: 'Weekly notes', at: NOW + 4}}
+    const data = addKeyword(emptyVaultData(), createKeywordRule('Secret', NOW))
+    const merged = mergeTrayRecords(data, [titled, untitled], NOW + 5)!
+    expect(merged.history.map((h) => h.url)).toEqual(['https://other.example.net/p'])
+    expect(merged.trayMerged).toEqual(['t', 'u'])
+    // A paused keyword still covers its records.
+    expect(mergeTrayRecords(setKeywordPaused(data, 'secret', true), [titled], NOW + 5)!.history).toHaveLength(1)
+  })
+
   it('forgets the ids once the tray is empty, and changes nothing when there is nothing', () => {
     const data = mergeTrayRecords(protecting(), [a], NOW + 5)!
     expect(mergeTrayRecords(data, [], NOW + 6)).not.toHaveProperty('trayMerged')
@@ -148,9 +164,54 @@ describe('mergeTrayRecords', () => {
   })
 })
 
+describe('keyword rules in the vault', () => {
+  it('deleting a keyword takes the history only it covered', () => {
+    let data = addRule(emptyVaultData(), createRule('example.com', 'site', NOW))
+    data = addKeyword(data, createKeywordRule('diary', NOW))
+    data = addKeyword(data, createKeywordRule('notes', NOW))
+    data = addVisits(
+      data,
+      [
+        {url: 'https://a.test/1', title: 'My diary', at: NOW},
+        {url: 'https://a.test/2', title: 'Diary notes', at: NOW + 1},
+        {url: 'https://example.com/3', title: 'Diary at example', at: NOW + 2},
+        {url: 'https://b.test/4', title: 'Unrelated', at: NOW + 3}
+      ],
+      NOW + 5
+    )
+    expect(removeKeywordImpact(data, 'diary').history.map((h) => h.url)).toEqual(['https://a.test/1'])
+    const after = removeKeyword(data, 'diary')
+    expect(after.keywords.map((k) => k.keyword)).toEqual(['notes'])
+    expect(after.history.map((h) => h.url)).toEqual(['https://b.test/4', 'https://example.com/3', 'https://a.test/2'])
+    expect(removeKeywordImpact(data, 'missing')).toEqual({history: []})
+  })
+
+  it('deleting a URL rule keeps history a keyword still matches', () => {
+    let data = addRule(emptyVaultData(), createRule('example.com', 'site', NOW))
+    data = addKeyword(data, createKeywordRule('diary', NOW))
+    data = addVisits(
+      data,
+      [
+        {url: 'https://example.com/1', title: 'My diary', at: NOW},
+        {url: 'https://example.com/2', title: 'Other', at: NOW + 1}
+      ],
+      NOW + 5
+    )
+    expect(removeRuleImpact(data, 'site:example.com').history.map((h) => h.url)).toEqual(['https://example.com/2'])
+  })
+
+  it('pausing and resuming a keyword', () => {
+    const data = addKeyword(emptyVaultData(), createKeywordRule('diary', NOW))
+    const paused = setKeywordPaused(data, 'diary', true)
+    expect(paused.keywords).toEqual([{keyword: 'diary', createdAt: NOW, paused: true}])
+    expect(setKeywordPaused(paused, 'diary', false).keywords).toEqual([{keyword: 'diary', createdAt: NOW}])
+  })
+})
+
 describe('migrateVaultData', () => {
-  it('round-trips a v5 payload and drops unknown settings', async () => {
-    const data = {...updateSettings(vault(), {skipSaveNotice: true}), trayKey: await generateTrayKey(), trayMerged: ['aaaa', 'bbbb']}
+  it('round-trips a v6 payload and drops unknown settings', async () => {
+    const base = addKeyword(addKeyword(vault(), createKeywordRule('Diary', NOW)), {...createKeywordRule('ノート', NOW), paused: true})
+    const data = {...updateSettings(base, {skipSaveNotice: true}), trayKey: await generateTrayKey(), trayMerged: ['aaaa', 'bbbb']}
     data.rules = data.rules.map((r) => (r.mode === 'exact' ? {...r, paused: true} : r))
     expect(migrateVaultData(JSON.parse(JSON.stringify(data)))).toEqual(data)
     expect(migrateVaultData({...emptyVaultData(), settings: {extra: 1}}).settings).toEqual({})
@@ -171,6 +232,25 @@ describe('migrateVaultData', () => {
     expect(out.rules[0]).not.toHaveProperty('paused')
   })
 
+  it('upgrades a v5 payload: no keywords yet', () => {
+    const v5 = JSON.parse(JSON.stringify(vault()))
+    v5.version = 5
+    delete v5.keywords
+    const out = migrateVaultData(v5)
+    expect(out.version).toBe(6)
+    expect(out.keywords).toEqual([])
+    expect(out.rules).toEqual(vault().rules)
+  })
+
+  it('normalizes stored keywords and drops a malformed pause', () => {
+    const raw = JSON.parse(JSON.stringify(emptyVaultData()))
+    raw.keywords = [
+      {keyword: 'ＤＩＡＲＹ', createdAt: 2, paused: 'yes'},
+      {keyword: 'diary', createdAt: 1}
+    ]
+    expect(migrateVaultData(raw).keywords).toEqual([{keyword: 'diary', createdAt: 1}])
+  })
+
   it('drops the retired open-mode setting from older payloads', () => {
     for (const openMode of ['current', 'newTab', 'incognito', 'teleport']) {
       for (const version of [1, 4]) {
@@ -188,7 +268,8 @@ describe('migrateVaultData', () => {
         legacy('b', 'https://example.org/page?q=1', {matchMode: 'exact', title: 'Page'})
       ]
     })
-    expect(out.version).toBe(5)
+    expect(out.version).toBe(6)
+    expect(out.keywords).toEqual([])
     expect(out.bookmarks).toEqual([
       {id: 'a', url: 'https://example.com/novel', title: 'Novel', createdAt: NOW, openCount: 3, lastOpenedAt: NOW + 1, icon: ICON},
       {id: 'b', url: 'https://example.org/page?q=1', title: 'Page', createdAt: NOW, openCount: 0}
@@ -308,6 +389,9 @@ describe('migrateVaultData', () => {
       [{...emptyVaultData(), bookmarks: [{id: 'x'}]}, 'invalid-data'],
       [{...emptyVaultData(), history: [{url: 'https://x.test/', title: '', lastVisitedAt: 'now', visitCount: 1}]}, 'invalid-data'],
       [{...emptyVaultData(), history: undefined}, 'invalid-data'],
+      [{...emptyVaultData(), keywords: undefined}, 'invalid-data'],
+      [{...emptyVaultData(), keywords: [{keyword: 'x', createdAt: 1}]}, 'invalid-data'],
+      [{...emptyVaultData(), keywords: [{keyword: 3, createdAt: 1}]}, 'invalid-data'],
       [{version: 99, entries: []}, 'unsupported-version']
     ]
     for (const [raw, code] of cases) {

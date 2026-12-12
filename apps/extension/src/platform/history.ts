@@ -1,4 +1,14 @@
-import {addressVariants, hostOf, purgeTargets, ruleCoversUrl, ruleHost, type Rule, type Visit} from '@nightstand/core'
+import {
+  addressVariants,
+  hostOf,
+  keywordsCovering,
+  purgeTargets,
+  ruleCoversUrl,
+  ruleHost,
+  type KeywordRule,
+  type Rule,
+  type Visit
+} from '@nightstand/core'
 import {mapConcurrent} from '@/lib/concurrency'
 
 const SEARCH_PAGE = 1000
@@ -41,17 +51,44 @@ async function searchHistoryFor(rules: readonly Rule[]): Promise<Map<string, chr
 }
 
 /**
- * The pages of these rules a search finds in the browser's history, to keep
- * in the vault's own history before protecting them deletes them. Redirect
- * hops no search returns are left out: they have no title worth keeping.
+ * The http(s) pages in the browser's history whose title contains one of these
+ * keywords, by address. Every item is looked at: a search for the keyword
+ * would depend on how the browser splits a title into words.
  */
-export async function historyVisitsFor(rules: readonly Rule[]): Promise<Visit[]> {
-  const found = await searchHistoryFor(rules)
+async function searchHistoryForKeywords(keywords: readonly KeywordRule[]): Promise<Map<string, chrome.history.HistoryItem>> {
+  const found = new Map<string, chrome.history.HistoryItem>()
+  if (keywords.length === 0) return found
+  for await (const item of historySince(0)) {
+    if (item.url && hostOf(item.url) && keywordsCovering(keywords, item.title ?? '').length > 0) found.set(item.url, item)
+  }
+  return found
+}
+
+function asVisits(found: Map<string, chrome.history.HistoryItem>): Visit[] {
   return [...found.values()].flatMap((item): Visit[] =>
     item.url && hostOf(item.url)
       ? [{url: item.url, title: item.title ?? '', at: item.lastVisitTime ?? 0, count: item.visitCount ?? 1}]
       : []
   )
+}
+
+/** The pages whose title contains one of these keywords, to keep in the vault's history before they are deleted. */
+export async function keywordVisitsFor(keywords: readonly KeywordRule[]): Promise<Visit[]> {
+  return asVisits(await searchHistoryForKeywords(keywords))
+}
+
+/** How many addresses protecting these keywords deletes from the browser's history (for the save notice). */
+export async function countKeywordHistory(keywords: readonly KeywordRule[]): Promise<number> {
+  return (await searchHistoryForKeywords(keywords)).size
+}
+
+/**
+ * The pages of these rules a search finds in the browser's history, to keep
+ * in the vault's own history before protecting them deletes them. Redirect
+ * hops no search returns are left out: they have no title worth keeping.
+ */
+export async function historyVisitsFor(rules: readonly Rule[]): Promise<Visit[]> {
+  return asVisits(await searchHistoryFor(rules))
 }
 
 /** Addresses checked for visits at the same time. */

@@ -1,25 +1,30 @@
 import {useCallback, useEffect, useRef, useState} from 'react'
 import {
   addBookmark,
+  addKeyword,
   addRule,
   changePassphrase,
   clearHistory,
   coverageOf,
   hostOf,
+  newlyProtectedKeywords,
   newlyProtectedRules,
   recordOpen,
   removeBookmark,
   removeHistoryItem,
+  removeKeyword,
   removeRule,
   replaceBookmark,
   rotateRecoveryCode,
   ruleKey,
+  setKeywordPaused,
   setPausedFor,
   setRulePaused,
   updateSettings,
   type Bookmark,
   type BookmarkInput,
   type DecoyConfig,
+  type KeywordRule,
   type Rule,
   type StoredVault,
   type VaultData
@@ -39,6 +44,8 @@ import {BookmarkForm} from './views/BookmarkForm'
 import {BookmarkImport} from './views/BookmarkImport'
 import {Decoy} from './views/Decoy'
 import {DecoySettings} from './views/DecoySettings'
+import {KeywordForm} from './views/KeywordForm'
+import {Keywords} from './views/Keywords'
 import {NewPassphrase} from './views/NewPassphrase'
 import {Onboarding} from './views/Onboarding'
 import {RecoveryCode} from './views/RecoveryCode'
@@ -60,6 +67,8 @@ type View =
   | {name: 'bookmark'; editing?: Bookmark; prefill?: BookmarkInput; back: VaultTab}
   | {name: 'sites'; notice?: ListNotice}
   | {name: 'rule'}
+  | {name: 'keywords'; notice?: ListNotice}
+  | {name: 'keyword'}
   | {name: 'settings'}
   | {name: 'resetPassphrase'}
   | {name: 'changePassphrase'}
@@ -81,6 +90,11 @@ interface Boot {
  */
 function wantsSaveCheck(protectsNew: boolean, data: VaultData): boolean {
   return protectsNew && data.settings.skipSaveCheck !== true
+}
+
+/** Did a save start protecting anything (a rule or a title keyword)? */
+function protectsNew(protection: Protection): boolean {
+  return protection.rules.length > 0 || protection.keywords.length > 0
 }
 
 function Notice({kind, onDismissCheck}: {kind: ListNotice | undefined; onDismissCheck: (skipFromNow: boolean) => void}) {
@@ -213,7 +227,8 @@ export default function App() {
     if (!current) return null
     const changed = change(current.data)
     const rules = newlyProtectedRules(current.data.rules, changed.rules)
-    const protection = await gatherProtection(rules, changed.bookmarks, moveBookmarks)
+    const keywords = newlyProtectedKeywords(current.data.keywords, changed.keywords)
+    const protection = await gatherProtection(rules, keywords, changed.bookmarks, moveBookmarks)
     const saved = await update((data) => applyProtection(change(data), protection))
     if (!saved) return null
     await finishProtection(protection)
@@ -249,7 +264,7 @@ export default function App() {
       return false
     }
     const result = await saveProtecting(change)
-    return result !== null && wantsSaveCheck(result.protection.rules.length > 0, result.saved.data)
+    return result !== null && wantsSaveCheck(protectsNew(result.protection), result.saved.data)
   }
 
   /** Pauses (or resumes) every rule covering a bookmark: its whole site, with every bookmark on it. */
@@ -279,6 +294,17 @@ export default function App() {
     )
   }
 
+  function toggleKeywordPause(rule: KeywordRule) {
+    const resuming = rule.paused === true
+    setPaused((data) => setKeywordPaused(data, rule.keyword, !resuming), resuming).then(
+      (check) => setView((current) => (current.name === 'keywords' && check ? {...current, notice: 'saveCheck'} : current)),
+      (error: unknown) => {
+        console.error(error)
+        setView((current) => (current.name === 'keywords' ? {...current, notice: 'saveFailed'} : current))
+      }
+    )
+  }
+
   async function addCurrentTab() {
     const tab = await getActiveTab()
     if (!tab || !hostOf(tab.url)) {
@@ -291,7 +317,9 @@ export default function App() {
   /** Dismisses the address-bar check on a list, remembering "don't show again". */
   async function dismissCheck(skipFromNow: boolean) {
     if (skipFromNow) await update((data) => updateSettings(data, {skipSaveCheck: true}))
-    setView((current) => (current.name === 'vault' || current.name === 'sites' ? {...current, notice: undefined} : current))
+    setView((current) =>
+      current.name === 'vault' || current.name === 'sites' || current.name === 'keywords' ? {...current, notice: undefined} : current
+    )
   }
 
   if (view.name === 'loading' || !boot) return null
@@ -423,8 +451,36 @@ export default function App() {
               return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
             })
             if (!result) return
-            const check = wantsSaveCheck(result.protection.rules.length > 0, result.saved.data)
+            const check = wantsSaveCheck(protectsNew(result.protection), result.saved.data)
             setView({name: 'sites', notice: check ? 'saveCheck' : undefined})
+          }}
+        />
+      )
+    case 'keywords':
+      return (
+        <Keywords
+          data={session.data}
+          notice={view.notice && <Notice kind={view.notice} onDismissCheck={(skip) => void dismissCheck(skip).catch(console.error)} />}
+          onBack={() => setView({name: 'settings'})}
+          onAdd={() => setView({name: 'keyword'})}
+          onTogglePause={toggleKeywordPause}
+          onDelete={async (rule) => void (await update((data) => removeKeyword(data, rule.keyword)))}
+        />
+      )
+    case 'keyword':
+      return (
+        <KeywordForm
+          data={session.data}
+          skipNotice={session.data.settings.skipSaveNotice === true}
+          onCancel={() => setView({name: 'keywords'})}
+          onSave={async (rule, skipNoticeFromNow) => {
+            const result = await saveProtecting((data) => {
+              const next = addKeyword(data, rule)
+              return skipNoticeFromNow ? updateSettings(next, {skipSaveNotice: true}) : next
+            })
+            if (!result) return
+            const check = wantsSaveCheck(protectsNew(result.protection), result.saved.data)
+            setView({name: 'keywords', notice: check ? 'saveCheck' : undefined})
           }}
         />
       )
@@ -437,6 +493,7 @@ export default function App() {
         >
           <SettingsLinks>
             <SettingsLink onClick={() => setView({name: 'sites'})}>{t('sitesTitle')}</SettingsLink>
+            <SettingsLink onClick={() => setView({name: 'keywords'})}>{t('keywordsTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'bookmarkImport'})}>{t('bmImportTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'backup'})}>{t('backupTitle')}</SettingsLink>
             <SettingsLink onClick={() => setView({name: 'changePassphrase'})}>{t('changePassTitle')}</SettingsLink>

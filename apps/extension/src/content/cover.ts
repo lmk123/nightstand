@@ -3,7 +3,8 @@
 // from scripts/cover.ts; see background/page-script.ts), so its all-sites
 // host permission stays optional.
 //
-// On a protected page it draws an opaque cover over everything and gives the
+// On a protected page (by its address, or by its own title for title
+// keywords, once the title is there) it draws an opaque cover over everything and gives the
 // tab a neutral title until the user clicks "Show"; the background keeps the
 // tab muted until then. A shown page is covered again when the mouse leaves
 // it, when its tab is hidden, when the browser window loses focus (the
@@ -14,7 +15,7 @@
 // on a page it covers, the plaintext decoy config `links` for its toolbar
 // icon (shown on the button, so the user sees what covered the page), never
 // the vault, and sends nothing anywhere except "shown"/"covered" (and "is it
-// playing?") for its own tab, with the page's own address, to the
+// playing?") for its own tab, with the page's own address and title, to the
 // background, and its own title when the background asks (for the vault's
 // history, which a covered tab's neutral title can't give). On any other page it removes its pre-load hiding as soon as
 // the lookup answers and then stays idle.
@@ -130,9 +131,9 @@ type State = 'deciding' | 'off' | 'covered' | 'shown'
  * page's address now: after a history API change, the background only knows
  * the one the page loaded at.
  */
-function send(request: PageRequestBody): Promise<Partial<PageReply> | undefined> {
+function send(request: PageRequestBody, title: string): Promise<Partial<PageReply> | undefined> {
   try {
-    const message: PageRequest = {...request, url: location.href}
+    const message: PageRequest = {...request, url: location.href, title}
     return chrome.runtime.sendMessage(message).catch(() => undefined)
   } catch {
     // Extension updated or removed since this page loaded.
@@ -369,6 +370,11 @@ export default function main(): boolean {
     return ''
   }
 
+  /** Asks the background about this page, with its address and its own title. */
+  function ask(request: PageRequestBody): Promise<Partial<PageReply> | undefined> {
+    return send(request, ownPageTitle())
+  }
+
   // While covered: keep the title masked and the cover attached, whatever
   // the page (or its parser) does to the document. A dialog of the page's
   // that opens raises the cover too: browsers without `toggle` events for
@@ -421,7 +427,7 @@ export default function main(): boolean {
       return
     }
     const run = idleRun
-    const reply = await send({type: 'pagePlaying'})
+    const reply = await ask({type: 'pagePlaying'})
     if (run !== idleRun || state !== 'shown') return
     // No answer (extension updated, background failed): not playing.
     if (reply?.playing === true) waitIdle(PLAYING_RECHECK_MS)
@@ -516,7 +522,7 @@ export default function main(): boolean {
     if (!host.hasAttribute(TITLE_ATTR)) host.setAttribute(TITLE_ATTR, document.title)
     watcher.observe(document, {childList: true, subtree: true, characterData: true, attributeFilter: ['open']})
     release()
-    if (report) void send({type: 'pageCovered'})
+    if (report) void ask({type: 'pageCovered'})
   }
 
   function uncover(): void {
@@ -533,7 +539,7 @@ export default function main(): boolean {
     release()
     startIdle()
     watchLeaving(true)
-    if (report) void send({type: 'pageShown'})
+    if (report) void ask({type: 'pageShown'})
   }
 
   function off(): void {
@@ -552,9 +558,11 @@ export default function main(): boolean {
   }
 
   /**
-   * Matches the URL here when possible: true / false, or null when this page
-   * can't hash (plain http is not a secure context, so no `crypto.subtle`)
-   * and the background has to answer instead.
+   * Matches the URL (and the page's own title, for title keywords) here when
+   * possible: true / false, or null when this page can't hash (plain http is
+   * not a secure context, so no `crypto.subtle`) and the background has to
+   * answer instead. A title that only arrives later is matched when the
+   * background, seeing the tab's title change, says `recheck`.
    */
   async function matchHere(): Promise<boolean | null> {
     const {cover, matcher} = await lookup()
@@ -563,7 +571,8 @@ export default function main(): boolean {
     // evidence: it was faster only on the first page after the worker stopped
     // (~25 ms, 2026-11, Chrome on macOS), and Web Crypto-only forbids it.
     if (!globalThis.crypto?.subtle) return null
-    return matcher.matches(location.href)
+    if (await matcher.matches(location.href)) return true
+    return matcher.hasTitles && (await matcher.matchesTitle(ownPageTitle()))
   }
 
   /**
@@ -606,7 +615,7 @@ export default function main(): boolean {
     }
     if (local === true && reason === 'release') return
     const settled = state === 'covered' || state === 'shown'
-    const reply = await send({type: 'pageQuery'})
+    const reply = await ask({type: 'pageQuery'})
     if (stopped) return
     // Only a clear "not protected" uncovers a page this script couldn't
     // check: no answer (or one the background couldn't give) keeps it covered.

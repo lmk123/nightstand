@@ -17,6 +17,7 @@ import {
   serializeBackup,
   toPlaintextExport,
   type Bookmark,
+  type KeywordRule,
   type Rule,
   type VaultData,
   type Visit
@@ -77,7 +78,18 @@ describe('mergeVault', () => {
     expect(result.newlyProtected.map(ruleKey)).toEqual(['site:a.test', 'site:e.test'])
   })
 
-  it('adds new bookmarks and merges duplicates by address, keeping the current id', () => {
+  it('unions keyword rules the same way', () => {
+    const kw = (keyword: string, paused = false): KeywordRule => ({keyword, createdAt: 1, ...(paused ? {paused: true as const} : {})})
+    const current = {...vault([]), keywords: [kw('diary', true), kw('notes')]}
+    const incoming = {...vault([]), keywords: [kw('diary'), kw('my notes'), kw('ledger', true), kw('plans')]}
+    const result = mergeVault(current, incoming, NOW)
+    // "my notes" is left out: the active "notes" already matches every title it does.
+    expect(result.data.keywords).toEqual([kw('diary'), kw('notes'), kw('ledger', true), kw('plans')])
+    expect(result.keywords.added).toBe(2)
+    expect(result.newlyProtectedKeywords.map((k) => k.keyword)).toEqual(['diary', 'plans'])
+  })
+
+    it('adds new bookmarks and merges duplicates by address, keeping the current id', () => {
     const current = vault([site('example.com')], [bm('a', 'https://example.com/', {title: 'Old', openCount: 5, icon: ICON})])
     const incoming = vault(
       [site('example.com')],
@@ -117,7 +129,8 @@ describe('plaintext export', () => {
     data = {...addVisits(data, [{url: 'https://example.com/secret-page', title: 'T', at: 5}], 5), trayKey: await generateTrayKey()}
     const text = toPlaintextExport(data, 7)
     const parsed = JSON.parse(text)
-    expect(parsed).toMatchObject({format: 'nightstand-plaintext', version: 2, exportedAt: 7})
+    expect(parsed).toMatchObject({format: 'nightstand-plaintext', version: 3, exportedAt: 7})
+    expect(parsed.keywords).toEqual([])
     expect(parsed.rules).toEqual([{mode: 'site', host: 'example.com', createdAt: 1}])
     expect(parsed.bookmarks).toEqual([{id: 'e1', url: 'https://example.com/', title: '', createdAt: 1, openCount: 0}])
     expect(text).not.toMatch(/secret-page|trayKey|history|"d"/)

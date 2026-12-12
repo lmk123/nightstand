@@ -351,6 +351,115 @@
       }
     }
   },
+  "keywordsTitle": {
+    "message": "Title keywords"
+  },
+  "keywordsEmpty": {
+    "message": "No title keywords yet. A page whose title contains one is protected like a protected site's pages, whatever its address."
+  },
+  "keywordsAdd": {
+    "message": "Add keyword"
+  },
+  "keywordDeleteText": {
+    "message": "Stop protecting pages titled with “$KEYWORD$”? Also deleted, as nothing else protects them — history items: $HISTORY$.",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      },
+      "history": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "pauseKeyword": {
+    "message": "Pause this keyword: stop covering its pages and deleting their history"
+  },
+  "resumeKeyword": {
+    "message": "Resume: the history of pages with this word in their title will be moved into Nightstand and deleted again"
+  },
+  "keywordAddTitle": {
+    "message": "Add title keyword"
+  },
+  "fieldKeyword": {
+    "message": "Keyword"
+  },
+  "fieldKeywordHint": {
+    "message": "Pages whose title contains it are protected, on any site. Case and full-width / half-width forms don't matter."
+  },
+  "errKeywordTooShort": {
+    "message": "Enter at least $COUNT$ characters.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errKeywordExists": {
+    "message": "Already in the list: $KEYWORD$",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordExistsPaused": {
+    "message": "Already in the list, but paused: $KEYWORD$. Resume it to protect it.",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordCovered": {
+    "message": "Already protected: every title with it contains “$KEYWORD$”.",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "saveNoticeKeyword": {
+    "message": "Once you confirm, pages whose title contains this keyword are protected, and the following is moved into Nightstand and deleted from the browser:"
+  },
+  "saveNoticeKeywordCover": {
+    "message": "Such pages are covered once their title shows up, until you click “Show page” (you can turn enhanced mode off at any time)"
+  },
+  "saveNoticeKeywordCoverMute": {
+    "message": "Such pages are covered and muted once their title shows up, until you click “Show page” (you can turn enhanced mode off at any time)"
+  },
+  "backupImportedKeywords": {
+    "message": "Title keywords: $COUNT$ added.",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "faqKeywordsLink": {
+    "message": "How do title keywords work?"
+  },
+  "faqKeywordsQ": {
+    "message": "How do title keywords work?"
+  },
+  "faqKeywords1": {
+    "message": "A page whose title contains a keyword from “Settings → Title keywords” is protected like a protected site's pages, whatever its address: its history is deleted from the browser and kept in Nightstand's “History” instead, also while locked. Bookmarks are not affected: they are protected by their site."
+  },
+  "faqKeywords2": {
+    "message": "Matching ignores case and full-width / half-width forms (“ＡＢＣ” matches “abc”), and the keyword can be anywhere in the title. A keyword needs at least 2 characters. When added, the history of pages already in the browser whose title contains it moves into Nightstand first."
+  },
+  "faqKeywords3": {
+    "message": "A title is only known once the page has loaded, so a page is cleaned (and, with enhanced mode on, covered) only after its title appears: it can show for a moment first. A page that changes its title later is matched again."
+  },
+  "faqKeywordsTip": {
+    "message": "Pick words that only appear in the titles you mean: a common word would delete the history of many unrelated pages."
+  },
   "newPassLabel": {
     "message": "New passphrase"
   },
@@ -790,7 +899,7 @@
     "message": "Your passphrase and recovery code are each turned into a key with PBKDF2 (600,000 iterations), and that key unlocks the list's key. The encryption itself can't realistically be broken; the only thing an attacker can go after is the passphrase."
   },
   "faqStore4": {
-    "message": "One thing to be aware of: so that history can be cleaned while locked, the extension also keeps a match table of which sites to clean. It stores only salted hashes, so the URLs can't be read directly — but someone with your browser data could hash a list of common sites and compare, to confirm whether you added a well-known site; they can also see how many entries there are. Titles are not exposed this way. Visits made while locked are held encrypted with a separate public key until the next unlock: the extension can add to that queue but can't read it, and someone looking at it sees only how many visits are waiting."
+    "message": "One thing to be aware of: so that history can be cleaned while locked, the extension also keeps a match table of which sites to clean. It stores only salted hashes, so the URLs can't be read directly — but someone with your browser data could hash a list of common sites and compare, to confirm whether you added a well-known site; they can also see how many entries there are. Title keywords are stored the same way, but the length of each one shows, and a very short keyword could be found by trying every possibility. Titles of pages you visit are not exposed this way. Visits made while locked are held encrypted with a separate public key until the next unlock: the extension can add to that queue but can't read it, and someone looking at it sees only how many visits are waiting."
   },
   "faqStore5": {
     "message": "Nightstand protects against bystanders: projecting, screen sharing, someone looking over your shoulder. It can't protect against someone with full control of this computer, and it has no effect on Google account activity, DNS or network-level records."

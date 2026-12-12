@@ -4,8 +4,8 @@
  * is never sent.
  */
 export type BackgroundRequest =
-  /** Delete existing history for newly protected sites / exact URLs. */
-  | {type: 'purge'; hosts: string[]; urls: string[]}
+  /** Delete existing history for newly protected sites / exact URLs / title keywords. */
+  | {type: 'purge'; hosts: string[]; urls: string[]; keywords: string[]}
   /**
    * Drop these tray records (by `trayItemId`): the popup merged them into
    * the vault, or the user deleted the history they hold. Only the background writes the tray, so this can't race its
@@ -43,9 +43,10 @@ export type PageRequestBody =
  * only while it is on a protected page (the background checks the tab's URL
  * itself). `url` is the page's address now (`location.href`): the sender's
  * frame URL stays at the document's first address through history API
- * changes. It only goes page → background; no reply carries an address.
+ * changes. `title` is the page's own title (not the cover's), for title
+ * keyword rules. Both only go page → background; no reply carries either.
  */
-export type PageRequest = PageRequestBody & {url: string}
+export type PageRequest = PageRequestBody & {url: string; title: string}
 
 /**
  * Background → page script, the answer to every `PageRequest`. `{}` means
@@ -77,9 +78,10 @@ export function isPageTitleReply(value: unknown): value is PageTitleReply {
 }
 
 export function isPageRequest(message: unknown): message is PageRequest {
-  const {type, url} = (message ?? {}) as {type?: unknown; url?: unknown}
+  const {type, url, title} = (message ?? {}) as {type?: unknown; url?: unknown; title?: unknown}
   return (
     typeof url === 'string' &&
+    typeof title === 'string' &&
     (type === 'pageQuery' || type === 'pageShown' || type === 'pageCovered' || type === 'pagePlaying')
   )
 }
@@ -94,9 +96,9 @@ export function sendToBackground(request: BackgroundRequest): Promise<unknown> {
 }
 
 export function isBackgroundRequest(message: unknown): message is BackgroundRequest {
-  const {type, hosts, urls, ids} = (message ?? {}) as Record<string, unknown>
+  const {type, hosts, urls, keywords, ids} = (message ?? {}) as Record<string, unknown>
   const strings = (value: unknown) => Array.isArray(value) && value.every((v) => typeof v === 'string')
-  return (type === 'purge' && strings(hosts) && strings(urls)) || (type === 'drained' && strings(ids))
+  return (type === 'purge' && strings(hosts) && strings(urls) && strings(keywords)) || (type === 'drained' && strings(ids))
 }
 
 export function isPopupNotice(message: unknown): message is PopupNotice {

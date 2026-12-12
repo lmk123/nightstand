@@ -4,6 +4,7 @@ import {addressKey, combineBookmarks, type Bookmark} from './bookmarks.ts'
 import {historyAsVisits, mergeVisits, pruneHistory} from './history.ts'
 import type {VaultData} from './model.ts'
 import {newlyProtectedRules, normalizeRules, ruleKey, type Rule} from './rules.ts'
+import {newlyProtectedKeywords, normalizeKeywords, type KeywordRule} from './keywords.ts'
 import {migrateStoredVault, type StoredVault} from './storage-format.ts'
 import {openVault, unlockWithPassphrase, unlockWithRecoveryCode} from './crypto/envelope.ts'
 import {looksLikeRecoveryCode} from './crypto/recovery-code.ts'
@@ -80,10 +81,14 @@ export interface MergeResult {
   bookmarks: {added: number; updated: number}
   /** Rules that weren't in the vault (paused ones included). */
   rules: {added: number}
+  /** Title keyword rules that weren't in the vault (paused ones included). */
+  keywords: {added: number}
   /** History addresses that weren't in the vault. */
   history: {added: number}
   /** The active rules that protect something nothing protected before: to clean now. */
   newlyProtected: Rule[]
+  /** The same for title keyword rules. */
+  newlyProtectedKeywords: KeywordRule[]
 }
 
 function sameBookmark(a: Bookmark, b: Bookmark): boolean {
@@ -105,6 +110,7 @@ function sameBookmark(a: Bookmark, b: Bookmark): boolean {
  * - Rules: the union by scope. A rule in both stays paused only if both
  *   copies are (a merge never drops protection); a new one keeps its pause.
  *   Then `normalizeRules`.
+ * - Title keyword rules: the same, by keyword, then `normalizeKeywords`.
  * - Bookmarks: duplicates are matched by address; the more recently used
  *   copy gives title and icon (see `combineBookmarks`), the current id stays.
  *   New ones are appended in their original order.
@@ -130,6 +136,25 @@ export function mergeVault(current: VaultData, incoming: VaultData, now: number)
   const mergedRules = normalizeRules(rules)
   // Counted after `normalizeRules`: an imported rule an active one already covers isn't kept.
   const addedRules = mergedRules.filter((r) => !current.rules.some((c) => ruleKey(c) === ruleKey(r))).length
+
+  const keywordIndex = new Map(current.keywords.map((k, i) => [k.keyword, i]))
+  const keywords = [...current.keywords]
+  for (const rule of incoming.keywords) {
+    const at = keywordIndex.get(rule.keyword)
+    if (at === undefined) {
+      keywordIndex.set(rule.keyword, keywords.length)
+      keywords.push(rule)
+      continue
+    }
+    const existing = keywords[at]!
+    if (existing.paused && !rule.paused) {
+      const resumed = {...existing}
+      delete resumed.paused
+      keywords[at] = resumed
+    }
+  }
+  const mergedKeywords = normalizeKeywords(keywords)
+  const addedKeywords = mergedKeywords.filter((k) => !current.keywords.some((c) => c.keyword === k.keyword)).length
 
   const bookmarks = [...current.bookmarks]
   const bookmarkIndex = new Map<string, number>()
@@ -164,16 +189,18 @@ export function mergeVault(current: VaultData, incoming: VaultData, now: number)
   const addedHistory = history.filter((h) => !known.has(addressKey(h.url))).length
 
   return {
-    data: {...current, rules: mergedRules, bookmarks, history},
+    data: {...current, rules: mergedRules, keywords: mergedKeywords, bookmarks, history},
     bookmarks: {added, updated},
     rules: {added: addedRules},
+    keywords: {added: addedKeywords},
     history: {added: addedHistory},
-    newlyProtected: newlyProtectedRules(current.rules, mergedRules)
+    newlyProtected: newlyProtectedRules(current.rules, mergedRules),
+    newlyProtectedKeywords: newlyProtectedKeywords(current.keywords, mergedKeywords)
   }
 }
 
 /**
- * Unencrypted export: the rules and bookmarks. The UI must show a prominent
+ * Unencrypted export: the rules, title keyword rules and bookmarks. The UI must show a prominent
  * warning before offering this. History and the tray key are left out, and
  * so are icons: kilobytes of base64 per bookmark that a person reading the
  * file has no use for.
@@ -185,7 +212,7 @@ export function toPlaintextExport(data: VaultData, now: number): string {
     return copy
   })
   return `${JSON.stringify(
-    {format: 'nightstand-plaintext', version: 2, exportedAt: now, rules: data.rules, bookmarks},
+    {format: 'nightstand-plaintext', version: 3, exportedAt: now, rules: data.rules, keywords: data.keywords, bookmarks},
     null,
     2
   )}\n`

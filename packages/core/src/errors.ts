@@ -8,6 +8,8 @@ export type CoreErrorCode =
   | 'unsupported-version'
   | 'decrypt-failed'
   | 'backup-invalid'
+  | 'invalid-keyword'
+  | 'keyword-too-short'
 
 export class CoreError extends Error {
   readonly code: CoreErrorCode

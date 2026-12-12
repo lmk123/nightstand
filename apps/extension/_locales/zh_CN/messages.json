@@ -350,6 +350,115 @@
       }
     }
   },
+  "keywordsTitle": {
+    "message": "标题关键词"
+  },
+  "keywordsEmpty": {
+    "message": "还没有标题关键词。网页标题里含有其中一个词时，不论网址是什么，都会像受保护网站的网页一样处理。"
+  },
+  "keywordsAdd": {
+    "message": "添加关键词"
+  },
+  "keywordDeleteText": {
+    "message": "不再保护标题含“$KEYWORD$”的网页？只受它保护的 $HISTORY$ 条历史记录也会一起删除。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "日记"
+      },
+      "history": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "pauseKeyword": {
+    "message": "暂停这个关键词：暂时不遮住、也不删除这些网页的浏览记录"
+  },
+  "resumeKeyword": {
+    "message": "恢复：会再把标题含这个词的网页的浏览记录移进 Nightstand 并删除"
+  },
+  "keywordAddTitle": {
+    "message": "添加标题关键词"
+  },
+  "fieldKeyword": {
+    "message": "关键词"
+  },
+  "fieldKeywordHint": {
+    "message": "标题里含有它的网页都会受保护，不限网站。不区分大小写和全角半角。"
+  },
+  "errKeywordTooShort": {
+    "message": "请至少输入 $COUNT$ 个字。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errKeywordExists": {
+    "message": "已在列表里：$KEYWORD$",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordExistsPaused": {
+    "message": "已在列表里，但处于暂停状态：$KEYWORD$。要保护它，请恢复。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordCovered": {
+    "message": "已经受保护：含这个词的标题都含有“$KEYWORD$”。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "saveNoticeKeyword": {
+    "message": "确认保存后，开始保护标题含这个词的网页，并把它们的以下内容移进 Nightstand、从浏览器删除："
+  },
+  "saveNoticeKeywordCover": {
+    "message": "这些网页的标题出现后会遮住页面，点“显示页面”后才显示（可随时关闭增强模式）"
+  },
+  "saveNoticeKeywordCoverMute": {
+    "message": "这些网页的标题出现后会遮住页面并静音，点“显示页面”后才显示（可随时关闭增强模式）"
+  },
+  "backupImportedKeywords": {
+    "message": "标题关键词新增 $COUNT$ 个。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "faqKeywordsLink": {
+    "message": "标题关键词怎么用？"
+  },
+  "faqKeywordsQ": {
+    "message": "标题关键词是怎么匹配的？"
+  },
+  "faqKeywords1": {
+    "message": "网页标题里含有“设置 → 标题关键词”里的某个词时，不论网址是什么，都会像受保护网站的网页一样处理：浏览记录从浏览器里删除，改记在 Nightstand 的“历史”里，锁定时照常。书签不受影响，书签仍按所在网站保护。"
+  },
+  "faqKeywords2": {
+    "message": "匹配时不区分大小写和全角半角（“ＡＢＣ”和“abc”算同一个），关键词出现在标题的任何位置都算。关键词至少 2 个字。添加时，浏览器里标题已含这个词的浏览记录会先移进 Nightstand。"
+  },
+  "faqKeywords3": {
+    "message": "网页加载后才有标题，所以要等标题出现才会清理（开着增强模式时才会遮住），页面可能先显示一下。网页之后改了标题，会重新判断。"
+  },
+  "faqKeywordsTip": {
+    "message": "选只会出现在目标网页标题里的词：太常见的词会把大量无关网页的浏览记录也删掉。"
+  },
   "newPassLabel": {
     "message": "新口令"
   },
@@ -789,7 +898,7 @@
     "message": "口令和恢复码各自经过 PBKDF2（60 万次运算）换算出一把钥匙，用来解开那个密钥。加密本身没法直接破解，能被攻击的只有口令。"
   },
   "faqStore4": {
-    "message": "有一处需要知道：为了锁定时也能清理历史记录，扩展另存了一份“哪些网站要清理”的匹配表。它只保存加盐哈希，直接看不出网址；但拿到浏览器数据的人可以拿常见网站列表逐个比对，确认你是否添加了某个知名网站，也能看出条目数量。标题不会因此泄露。锁定时的访问记录先用另一把公钥加密暂存，下次解锁时并入历史：扩展自己只能往里加、读不出来，旁人也只能看出暂存了几条。"
+    "message": "有一处需要知道：为了锁定时也能清理历史记录，扩展另存了一份“哪些网站要清理”的匹配表。它只保存加盐哈希，直接看不出网址；但拿到浏览器数据的人可以拿常见网站列表逐个比对，确认你是否添加了某个知名网站，也能看出条目数量。标题关键词也只存哈希，但能看出每个关键词有几个字，很短的词可能被逐个试出来。你访问的网页标题不会因此泄露。锁定时的访问记录先用另一把公钥加密暂存，下次解锁时并入历史：扩展自己只能往里加、读不出来，旁人也只能看出暂存了几条。"
   },
   "faqStore5": {
     "message": "Nightstand 防的是旁人：投屏、共享屏幕、有人凑过来看。它防不住能完全控制这台电脑的人，也管不到 Google 账号的活动记录、DNS 和网络层面的记录。"

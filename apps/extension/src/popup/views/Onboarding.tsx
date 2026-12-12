@@ -233,7 +233,7 @@ function HowToStep({created, onBack, onDone}: {created: Created; onBack: () => v
     try {
       const salt = newMatchSalt()
       const {data} = created
-      const index = await buildMatchTable(data.rules, salt)
+      const index = await buildMatchTable(data.rules, salt, data.keywords)
       // The one and only write of onboarding.
       await saveInitialSetup(created.stored, index, defaultDecoyConfig(), makeStamp(created.trayKey))
       onDone({stored: created.stored, dek: created.dek, data, salt, index})

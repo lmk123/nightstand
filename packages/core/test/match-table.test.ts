@@ -8,6 +8,7 @@ import {
   parseMatchTable,
   sameMatchTable,
   createRule,
+  createKeywordRule,
   isCoreError,
   type Rule
 } from '../src/index.ts'
@@ -187,5 +188,65 @@ describe('table', () => {
     expect(sameMatchTable(a, await build([{url: 'https://example.org/', matchMode: 'site'}], salt))).toBe(false)
     expect(sameMatchTable(a, await build([{url: 'https://example.com/', matchMode: 'site'}]))).toBe(false)
     expect(sameMatchTable(a, emptyMatchTable(salt))).toBe(false)
+  })
+})
+
+describe('title keyword matching', () => {
+  const keywords = (...words: string[]) => words.map((w) => createKeywordRule(w, 0))
+
+  it('matches titles containing an active keyword, ignoring case and width', async () => {
+    const table = await buildMatchTable([], undefined, [...keywords('diary', '日记本'), {...createKeywordRule('ledger', 0), paused: true}])
+    const m = createMatcher(table)
+    expect(m.hasTitles).toBe(true)
+    expect(m.isEmpty).toBe(false)
+    for (const title of ['My Diary', 'ＤＩＡＲＹ — 2026', '我的日记本 - 网站', 'diary']) {
+      expect(await m.matchesTitle(title), title).toBe(true)
+    }
+    for (const title of ['', 'diar', 'Ledger of things', '日记', 'Notes']) {
+      expect(await m.matchesTitle(title), title).toBe(false)
+    }
+    // Titles never match URLs and the other way round.
+    expect(await m.matches('https://diary.example/')).toBe(false)
+    expect(table.titleLengths).toEqual([3, 5])
+    expect(JSON.stringify(table)).not.toMatch(/diary|日记/)
+  })
+
+  it('a table without keywords leaves the fields out and matches no title', async () => {
+    const table = await build([{url: 'https://example.com/', matchMode: 'site'}])
+    expect(table).not.toHaveProperty('title')
+    const m = createMatcher(table)
+    expect(m.hasTitles).toBe(false)
+    expect(await m.matchesTitle('example')).toBe(false)
+  })
+
+  it('parseMatchTable keeps keyword fields and rejects malformed ones', async () => {
+    const table = await buildMatchTable([], undefined, keywords('diary'))
+    expect(parseMatchTable(JSON.parse(JSON.stringify(table)))).toEqual(table)
+    for (const bad of [
+      {...table, titleLengths: ['3']},
+      {...table, titleHints: [70000]},
+      {...table, title: undefined}
+    ]) {
+      expect(() => parseMatchTable(bad)).toThrow()
+    }
+  })
+
+  it('sameMatchTable compares keyword hashes too', async () => {
+    const salt = newMatchSalt()
+    const a = await buildMatchTable([], salt, keywords('diary'))
+    expect(sameMatchTable(a, await buildMatchTable([], salt, keywords('DIARY')))).toBe(true)
+    expect(sameMatchTable(a, await buildMatchTable([], salt, keywords('notes')))).toBe(false)
+    expect(sameMatchTable(a, emptyMatchTable(salt))).toBe(false)
+  })
+
+  it('checks a long history quickly enough for a full scan', async () => {
+    const m = createMatcher(await buildMatchTable([], undefined, keywords('diary', '日记本', 'quarterly ledger')))
+    const titles = Array.from({length: 10_000}, (_, i) => `Item ${i} — some ordinary page title on a website about things ${i % 97}`)
+    const started = performance.now()
+    let hits = 0
+    for (const title of titles) if (await m.matchesTitle(title)) hits++
+    expect(hits).toBe(0)
+    // Without the hints this takes tens of seconds; with them well under one.
+    expect(performance.now() - started).toBeLessThan(5_000)
   })
 })

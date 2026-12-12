@@ -5,11 +5,12 @@ import {t, type MessageKey} from '@/platform/i18n'
 import {Header} from '../components/Header'
 import {viewClass} from '../components/styles'
 
-export type FaqTopic = 'matchMode' | 'sites' | 'history' | 'enhancedMode' | 'storage' | 'secrets'
+export type FaqTopic = 'matchMode' | 'sites' | 'keywords' | 'history' | 'enhancedMode' | 'storage' | 'secrets'
 
 const TOPICS: {id: FaqTopic; question: MessageKey}[] = [
   {id: 'matchMode', question: 'faqMatchQ'},
   {id: 'sites', question: 'faqSitesQ'},
+  {id: 'keywords', question: 'faqKeywordsQ'},
   {id: 'history', question: 'faqHistoryQ'},
   {id: 'enhancedMode', question: 'faqCoverQ'},
   {id: 'storage', question: 'faqStoreQ'},
@@ -47,6 +48,7 @@ export function Faq({initial, onBack}: {initial?: FaqTopic; onBack: () => void})
   const body: Record<FaqTopic, ReactNode> = {
     matchMode: <MatchModeAnswer />,
     sites: <SitesAnswer />,
+    keywords: <KeywordsAnswer />,
     history: <HistoryAnswer />,
     enhancedMode: <EnhancedModeAnswer />,
     storage: <StorageAnswer />,
@@ -163,6 +165,17 @@ function SitesAnswer() {
       </ul>
       <p>{t('faqSitesFind4')}</p>
       <Tip>{t('faqSitesTip')}</Tip>
+    </>
+  )
+}
+
+function KeywordsAnswer() {
+  return (
+    <>
+      <p>{t('faqKeywords1')}</p>
+      <p>{t('faqKeywords2')}</p>
+      <p>{t('faqKeywords3')}</p>
+      <Tip>{t('faqKeywordsTip')}</Tip>
     </>
   )
 }
