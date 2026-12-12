@@ -1,10 +1,12 @@
 import {parsePrefs, type Prefs} from '@nightstand/core'
 import {serialQueue} from '@/lib/concurrency'
-import {isPageTitleReply, type PageNotice, type PageReply, type PageRequest, type PageTitleReply} from '@/platform/messages'
-import {loadPrefs, STORAGE_KEYS} from '@/platform/storage'
-import {cached} from './cached'
+import {addressKey} from '@nightstand/core'
+import {type PageNotice, type PageReply, type PageRequest} from '@/platform/messages'
+import {STORAGE_KEYS} from '@/platform/storage'
 import {getMatcher, invalidateMatcher, isProtectedTab} from './cleaner'
 import {injectPageScript} from './page-script'
+import {askPageTitle, isCoverTitle} from './page-title'
+import {getPrefs, prefsCache} from './prefs'
 
 /**
  * Covering and muting protected pages. The page script (`content/cover.ts`)
@@ -71,41 +73,29 @@ async function readTabs(): Promise<CoverMap> {
   return tabs
 }
 
-/** Cached preferences, dropped when they change. */
-const prefsCache = cached(loadPrefs)
-const getPrefs = prefsCache.get
-
-/** A page at `url` is covered: covering is on and the address is protected. */
-async function covers(url: string | undefined): Promise<boolean> {
+/**
+ * A page at `url` titled `title` is covered: covering is on and the address
+ * is protected, or the title contains a keyword. The title is the page's own
+ * (as its page script reports it), never the cover's neutral one.
+ */
+async function covers(url: string | undefined, title = ''): Promise<boolean> {
   if (!url || !(await getPrefs()).cover) return false
   const matcher = await getMatcher()
-  return !matcher.isEmpty && (await matcher.matches(url))
+  if (matcher.isEmpty) return false
+  if (await matcher.matches(url)) return true
+  return matcher.hasTitles && !isCoverTitle(title) && (await matcher.matchesTitle(title))
 }
 
 /**
- * Is covering on? Then a protected tab's title may be the cover's neutral
- * one rather than the page's, even in a tab the user showed: the page covers
- * itself again (leaving the window, idle) before the background hears of it.
- * For the history recorder, which then asks the page script (`askPageTitle`).
+ * A tab recorded on a protected page whose address is no longer protected
+ * may still be on a page whose title is (the history API moved it within the
+ * same page, say). Only the page script of the page now at `url` can tell:
+ * no answer, or one from another address (the page it is leaving), is no.
  */
-export async function coveringOn(): Promise<boolean> {
-  return (await getPrefs()).cover
-}
-
-/** How long the history recorder waits for a page script's title. */
-const TITLE_REPLY_MS = 1000
-
-/**
- * The page's own title and address, from its page script (covered or not);
- * undefined when there is none to ask (cut off by an update, a PDF) or it
- * doesn't answer within `TITLE_REPLY_MS`.
- */
-export async function askPageTitle(tabId: number): Promise<PageTitleReply | undefined> {
-  const notice: PageNotice = {type: 'title'}
-  const late = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), TITLE_REPLY_MS))
-  const asked = chrome.tabs.sendMessage(tabId, notice, {frameId: 0}).catch(() => undefined)
-  const reply: unknown = await Promise.race([asked, late])
-  return isPageTitleReply(reply) ? reply : undefined
+async function titleStillCovers(tabId: number, url: string): Promise<boolean> {
+  if (!(await getMatcher()).hasTitles) return false
+  const reply = await askPageTitle(tabId)
+  return reply !== undefined && addressKey(reply.url) === addressKey(url) && (await covers(url, reply.title))
 }
 
 /** Muting goes with the cover: with covering off, no page is ever shown, so it would never be undone. */
@@ -179,8 +169,8 @@ function notify(tabId: number, notice: PageNotice): Promise<boolean> {
  */
 async function onTabUrl(tabId: number, url: string, tab: chrome.tabs.Tab): Promise<void> {
   const moved = await updateTabs(async (tabs): Promise<'entered' | 'left' | null> => {
-    const inside = await covers(url)
     const before = tabs[tabId]
+    const inside = (await covers(url)) || (before !== undefined && (await titleStillCovers(tabId, url)))
     if (inside === Boolean(before)) {
       if (!inside && isOurMute(tab)) await unmuteOurs(tabId)
       return null
@@ -194,6 +184,32 @@ async function onTabUrl(tabId: number, url: string, tab: chrome.tabs.Tab): Promi
   // Entered with no page script to tell: a page restored from the back/forward
   // cache that loaded while covering was off gets one now (in a page still
   // loading that gets the registration's too, the second does nothing).
+  if (!(await notify(tabId, {type: 'recheck'})) && moved === 'entered') await injectPageScript(tabId)
+}
+
+/**
+ * The tab's title changed. A page whose title now contains a keyword (and
+ * isn't covered yet) is told to decide again: its page script checks its own
+ * title, covers itself and records the tab on its `pageQuery`, as on
+ * entering by address. A shown page whose title no longer matches (and
+ * whose address isn't protected) leaves, as in `onTabUrl`. A covered page
+ * shows the cover's neutral title, so its own changes never come here: it
+ * stays covered until it is shown or left.
+ */
+async function onTabTitle(tabId: number, title: string, tab: chrome.tabs.Tab): Promise<void> {
+  if (isCoverTitle(title) || !tab.url || !(await getPrefs()).cover || !(await getMatcher()).hasTitles) return
+  const url = tab.url
+  const moved = await updateTabs(async (tabs): Promise<'entered' | 'left' | null> => {
+    const before = tabs[tabId]
+    if (before === 'covered') return null
+    const inside = await covers(url, title)
+    if (inside === Boolean(before)) return null
+    if (inside) return 'entered'
+    delete tabs[tabId]
+    await unmuteOurs(tabId)
+    return 'left'
+  })
+  if (!moved) return
   if (!(await notify(tabId, {type: 'recheck'})) && moved === 'entered') await injectPageScript(tabId)
 }
 
@@ -219,7 +235,9 @@ async function onWindowFocus(windowId: number): Promise<void> {
 /**
  * Answers the page script about its own tab, which can't always check its
  * address itself: plain-http pages have no `crypto.subtle`. Anything about a
- * page that is not covered is ignored.
+ * page that is not covered is ignored. A page protected by a title keyword
+ * counts by the title it reports (`request.title`, its own and not the
+ * cover's), which, like its address, only goes page → background.
  *
  * The page's address is the one it reports (`request.url`), not the sending
  * frame's from the message sender: that one stays at the address the
@@ -245,9 +263,9 @@ async function onWindowFocus(windowId: number): Promise<void> {
  */
 export function handlePageRequest(request: PageRequest, tabId: number): Promise<PageReply> {
   return updateTabs(async (tabs): Promise<PageReply> => {
-    if (!(await covers(request.url))) return {inside: false, shown: false}
+    if (!(await covers(request.url, request.title))) return {inside: false, shown: false}
     const tab = await chrome.tabs.get(tabId).catch(() => undefined)
-    if (!tab || (tab.url !== request.url && !(await covers(tab.url)))) return {}
+    if (!tab || (tab.url !== request.url && !(await covers(tab.url, request.title)))) return {}
     switch (request.type) {
       case 'pageQuery':
         // No record: a new page entering protected pages, which covers itself
@@ -336,6 +354,7 @@ async function onTabQuiet(tabId: number): Promise<void> {
 
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (change.url) onTabUrl(tabId, change.url, tab).catch(console.error)
+  else if (change.title !== undefined) onTabTitle(tabId, change.title, tab).catch(console.error)
   if (change.audible === false) onTabQuiet(tabId).catch(console.error)
 })
 

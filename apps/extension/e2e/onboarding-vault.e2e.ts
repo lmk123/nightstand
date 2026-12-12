@@ -290,7 +290,7 @@ describe.skipIf(!hasChrome)('onboarding and vault (Chrome)', () => {
       last.scrollIntoView({block: 'end'})
       const a = body.getBoundingClientRect()
       const b = last.getBoundingClientRect()
-      return links.length === 6 && b.top >= a.top && b.bottom <= a.bottom + 0.5
+      return links.length === 7 && b.top >= a.top && b.bottom <= a.bottom + 0.5
     })
     expect(lastVisible).toBe(true)
     await p.close()

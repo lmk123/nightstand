@@ -1,10 +1,10 @@
 import {addressKey, hostOf, isUntitled, sealTrayRecord} from '@nightstand/core'
 import {isChromiumLike} from '@/lib/browser'
 import {serialQueue} from '@/lib/concurrency'
-import {t} from '@/platform/i18n'
 import {appendToTray, dropFromTray, loadStamp} from '@/platform/storage'
-import {getMatcher, isOwnPage} from './cleaner'
-import {askPageTitle, coveringOn} from './cover'
+import {forgetUrl, getMatcher, isOwnPage} from './cleaner'
+import {askPageTitle, isCoverTitle} from './page-title'
+import {coveringOn} from './prefs'
 
 /**
  * Keeps the vault's history while it is locked: each protected page a tab
@@ -23,6 +23,10 @@ import {askPageTitle, coveringOn} from './cover'
  *
  * With covering on, the page's own title comes from its page script (see
  * `pageTitle`).
+ *
+ * A page whose address isn't protected is recorded when its title contains
+ * a keyword; its address is then deleted from history here too, since the
+ * cleaner only sees titles the tab reports, not one a cover masks at once.
  *
  * One record per navigation (a new document, a reload, a new address; not
  * a fragment change, see `startsVisit`): a page that changes its title later
@@ -105,7 +109,7 @@ async function pageTitle(tabId: number, url: string, tabTitle: string | undefine
   if (!(await coveringOn())) return tabTitle ?? ''
   const reply = await askPageTitle(tabId)
   if (reply && addressKey(reply.url) === addressKey(url)) return reply.title
-  return tabTitle === t('coverTitle') ? '' : (tabTitle ?? '')
+  return isCoverTitle(tabTitle) ? '' : (tabTitle ?? '')
 }
 
 async function record(tabId: number): Promise<void> {
@@ -120,10 +124,10 @@ async function record(tabId: number): Promise<void> {
   const url = tab.url
   if (!url || isOwnPage(url) || !hostOf(url)) return
   const matcher = await getMatcher()
-  if (matcher.isEmpty || !(await matcher.matches(url))) return
+  if (matcher.isEmpty) return
+  const byAddress = await matcher.matches(url)
+  if (!byAddress && !matcher.hasTitles) return
   const stamp = await loadStamp()
-  // No key yet (a vault from an older build not unlocked since): nothing to seal with.
-  if (!stamp) return
   const last = lastRecorded.get(tabId)
   const same = last?.navigation === navigation ? last : undefined
   if (same && addressKey(same.url) !== addressKey(url)) return
@@ -133,7 +137,20 @@ async function record(tabId: number): Promise<void> {
   // Same navigation: only a title for a visit recorded without one, or a new
   // one as it settles. Decided before asking the page script, which takes time.
   if (same?.title && !settling) return
-  const title = realTitle(url, await pageTitle(tabId, url, tab.title))
+  // A page that may be protected by its title alone is looked at without a
+  // key too: its address still has to leave history.
+  if (!stamp && byAddress) return
+  // Off protected addresses only a covered tab (the cover's title) is asked:
+  // asking every page the browser shows would wait on many with no page script.
+  const shownTitle = byAddress || isCoverTitle(tab.title) ? await pageTitle(tabId, url, tab.title) : (tab.title ?? '')
+  const title = realTitle(url, shownTitle)
+  if (!byAddress) {
+    // Recorded before by its title: a title that no longer matches only leaves it as it was.
+    if (!title || !(await matcher.matchesTitle(title))) return
+    await forgetUrl(url)
+  }
+  // No key yet (a vault from an older build not unlocked since): nothing to seal with.
+  if (!stamp) return
   // No title yet: a title update or `complete` schedules it again.
   if (loading && !title) return
   if (same) {

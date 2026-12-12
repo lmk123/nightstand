@@ -232,6 +232,7 @@ export function Backup({
                     String(result.merged.history.added)
                   )}
                 </p>
+                {result.merged.keywords.added > 0 && <p>{t('backupImportedKeywords', String(result.merged.keywords.added))}</p>}
                 {/* Browser bookmarks deleted are worth saying: they vanish from the bookmarks bar. */}
                 {(result.moved.history > 0 || result.moved.bookmarks > 0) && (
                   <p>{t('backupMovedFromBrowser', String(result.moved.history), String(result.moved.bookmarks))}</p>

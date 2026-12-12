@@ -350,6 +350,115 @@
       }
     }
   },
+  "keywordsTitle": {
+    "message": "標題關鍵字"
+  },
+  "keywordsEmpty": {
+    "message": "還沒有標題關鍵字。網頁標題裡含有其中一個詞時，不論網址是什麼，都會像受保護網站的網頁一樣處理。"
+  },
+  "keywordsAdd": {
+    "message": "新增關鍵字"
+  },
+  "keywordDeleteText": {
+    "message": "不再保護標題含「$KEYWORD$」的網頁？只受它保護的 $HISTORY$ 筆歷史記錄也會一起刪除。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "日記"
+      },
+      "history": {
+        "content": "$2",
+        "example": "5"
+      }
+    }
+  },
+  "pauseKeyword": {
+    "message": "暫停這個關鍵字：暫時不遮住、也不刪除這些網頁的瀏覽記錄"
+  },
+  "resumeKeyword": {
+    "message": "恢復：會再把標題含這個詞的網頁的瀏覽記錄移進 Nightstand 並刪除"
+  },
+  "keywordAddTitle": {
+    "message": "新增標題關鍵字"
+  },
+  "fieldKeyword": {
+    "message": "關鍵字"
+  },
+  "fieldKeywordHint": {
+    "message": "標題裡含有它的網頁都會受保護，不限網站。不區分大小寫和全形半形。"
+  },
+  "errKeywordTooShort": {
+    "message": "請至少輸入 $COUNT$ 個字。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "errKeywordExists": {
+    "message": "已在清單中：$KEYWORD$",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordExistsPaused": {
+    "message": "已在清單中，但處於暫停狀態：$KEYWORD$。要保護它，請恢復。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "errKeywordCovered": {
+    "message": "已經受保護：含這個詞的標題都含有「$KEYWORD$」。",
+    "placeholders": {
+      "keyword": {
+        "content": "$1",
+        "example": "diary"
+      }
+    }
+  },
+  "saveNoticeKeyword": {
+    "message": "確認儲存後，開始保護標題含這個詞的網頁，並把它們的以下內容移進 Nightstand、從瀏覽器刪除："
+  },
+  "saveNoticeKeywordCover": {
+    "message": "這些網頁的標題出現後會遮住頁面，按「顯示頁面」後才顯示（可隨時關閉增強模式）"
+  },
+  "saveNoticeKeywordCoverMute": {
+    "message": "這些網頁的標題出現後會遮住頁面並靜音，按「顯示頁面」後才顯示（可隨時關閉增強模式）"
+  },
+  "backupImportedKeywords": {
+    "message": "標題關鍵字新增 $COUNT$ 個。",
+    "placeholders": {
+      "count": {
+        "content": "$1",
+        "example": "2"
+      }
+    }
+  },
+  "faqKeywordsLink": {
+    "message": "標題關鍵字怎麼用？"
+  },
+  "faqKeywordsQ": {
+    "message": "標題關鍵字是怎麼比對的？"
+  },
+  "faqKeywords1": {
+    "message": "網頁標題裡含有「設定 → 標題關鍵字」裡的某個詞時，不論網址是什麼，都會像受保護網站的網頁一樣處理：瀏覽記錄從瀏覽器刪除，改記在 Nightstand 的「歷史」裡，鎖定時照常。書籤不受影響，書籤仍依所在網站保護。"
+  },
+  "faqKeywords2": {
+    "message": "比對時不區分大小寫和全形半形（「ＡＢＣ」和「abc」算同一個），關鍵字出現在標題的任何位置都算。關鍵字至少 2 個字。新增時，瀏覽器裡標題已含這個詞的瀏覽記錄會先移進 Nightstand。"
+  },
+  "faqKeywords3": {
+    "message": "網頁載入後才有標題，所以要等標題出現才會清除（開著增強模式時才會遮住），頁面可能先顯示一下。網頁之後改了標題，會重新判斷。"
+  },
+  "faqKeywordsTip": {
+    "message": "選只會出現在目標網頁標題裡的詞：太常見的詞會把大量無關網頁的瀏覽記錄也刪掉。"
+  },
   "newPassLabel": {
     "message": "新密語"
   },
@@ -789,7 +898,7 @@
     "message": "密語和復原碼各自經過 PBKDF2（60 萬次運算）換算出一把鑰匙，用來解開那個金鑰。加密本身無法直接破解，能被攻擊的只有密語。"
   },
   "faqStore4": {
-    "message": "有一點需要知道：為了鎖定時也能清除歷史記錄，擴充功能另外存了一份「哪些網站要清除」的比對表。它只儲存加鹽雜湊，直接看不出網址；但拿到瀏覽器資料的人可以拿常見網站清單逐一比對，確認你是否新增了某個知名網站，也能看出項目數量。標題不會因此外洩。鎖定時的造訪記錄先以另一把公鑰加密暫存，下次解鎖時併入歷史：擴充功能自己只能往裡加、讀不出來，旁人也只能看出暫存了幾筆。"
+    "message": "有一點需要知道：為了鎖定時也能清除歷史記錄，擴充功能另外存了一份「哪些網站要清除」的比對表。它只儲存加鹽雜湊，直接看不出網址；但拿到瀏覽器資料的人可以拿常見網站清單逐一比對，確認你是否新增了某個知名網站，也能看出項目數量。標題關鍵字也只存雜湊，但能看出每個關鍵字有幾個字，很短的詞可能被逐一試出來。你造訪的網頁標題不會因此外洩。鎖定時的造訪記錄先以另一把公鑰加密暫存，下次解鎖時併入歷史：擴充功能自己只能往裡加、讀不出來，旁人也只能看出暫存了幾筆。"
   },
   "faqStore5": {
     "message": "Nightstand 防的是旁人：投影、分享螢幕、有人湊過來看。它防不了能完全控制這台電腦的人，也管不到 Google 帳戶的活動記錄、DNS 和網路層面的記錄。"

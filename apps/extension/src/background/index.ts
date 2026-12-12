@@ -1,6 +1,7 @@
 // Background: service worker on Chromium, event page on Firefox.
 //
-// Cleans history for protected sites (also while the vault is locked, using
+// Cleans history for protected sites and pages whose title contains a
+// keyword (also while the vault is locked, using
 // only the hashed match table), records visits to them into the tray with the
 // vault's public key, registers the page script while covering is on, mutes
 // protected tabs and answers that page script, and handles the panic
@@ -8,7 +9,7 @@
 import {applyIcon} from '@/platform/icons'
 import {isBackgroundRequest, isPageRequest, type PageReply} from '@/platform/messages'
 import {loadLinks, removeRetiredKeys} from '@/platform/storage'
-import {fullScan, handleVisited, incrementalScan, isOwnPage, purgeRules} from './cleaner'
+import {fullScan, handleTitled, handleVisited, incrementalScan, isOwnPage, purgeRules} from './cleaner'
 import {handlePageRequest} from './cover'
 import {reconcilePageScript} from './page-script'
 import {panic} from './panic'
@@ -18,7 +19,11 @@ const SCAN_ALARM = 'scan'
 const SCAN_PERIOD_MINUTES = 15
 
 chrome.history.onVisited.addListener((item) => {
-  if (item.url) handleVisited(item.url).catch(console.error)
+  if (item.url) handleVisited(item.url, item.title).catch(console.error)
+})
+
+chrome.tabs.onUpdated.addListener((_tabId, change, tab) => {
+  if (change.title !== undefined && tab.url && !tab.incognito) handleTitled(tab.url, change.title).catch(console.error)
 })
 
 /** Sent from one of Nightstand's own pages (the popup), not a page script on a website. */
@@ -50,7 +55,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   // Everything else only from our own popup.
   if (!isBackgroundRequest(message)) return
-  const work = message.type === 'purge' ? purgeRules(message.hosts, message.urls) : dropTrayItems(message.ids)
+  const work = message.type === 'purge' ? purgeRules(message.hosts, message.urls, message.keywords) : dropTrayItems(message.ids)
   work.then(
     () => sendResponse({ok: true}),
     (error: unknown) => {

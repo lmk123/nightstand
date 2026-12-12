@@ -10,14 +10,15 @@ import {mainButtonClass, outlineButtonClass} from './styles'
 
 /** What a save that protects something new is about to move out of the browser. */
 export interface PendingProtection {
-  mode: MatchMode
+  /** `title`: a title keyword, which moves history only (no bookmarks). */
+  mode: MatchMode | 'title'
   history: number
   bookmarks: number
   prefs: Prefs
 }
 
 /**
- * The sheet shown before a save starts protecting a site or URL: protecting
+ * The sheet shown before a save starts protecting a site, URL or title keyword: protecting
  * it moves its history and bookmarks out of the browser right away, so it has
  * to be confirmed (unless the user ticked "don't show again"). It never names
  * the domain: some are revealing on their own. Place it inside a `relative`
@@ -48,10 +49,14 @@ export function SaveNotice({
         <h2 id="save-notice-title" className="text-base font-semibold">
           {t('saveNoticeTitle')}
         </h2>
-        <p className="text-subtle-foreground text-[13px] leading-relaxed">{t(pending.mode === 'site' ? 'saveNoticeSite' : 'saveNoticeExact')}</p>
+        <p className="text-subtle-foreground text-[13px] leading-relaxed">
+          {t(pending.mode === 'site' ? 'saveNoticeSite' : pending.mode === 'exact' ? 'saveNoticeExact' : 'saveNoticeKeyword')}
+        </p>
         <ul className="grid grid-cols-2 gap-2">
           <li className="bg-muted rounded-xl p-3 text-[12.5px] leading-snug">{t('saveNoticeHistory', String(pending.history))}</li>
-          <li className="bg-muted rounded-xl p-3 text-[12.5px] leading-snug">{t('saveNoticeBookmarks', String(pending.bookmarks))}</li>
+          {pending.mode !== 'title' && (
+            <li className="bg-muted rounded-xl p-3 text-[12.5px] leading-snug">{t('saveNoticeBookmarks', String(pending.bookmarks))}</li>
+          )}
         </ul>
         {/* The ongoing clean-up is the feature itself: keep it out of the small print. */}
         <p className="text-foreground flex items-start gap-2 text-[13px] leading-snug font-semibold">
@@ -62,7 +67,9 @@ export function SaveNotice({
         {pending.prefs.cover && (
           <p className="text-foreground flex items-start gap-2 text-[13px] leading-snug font-semibold">
             <EyeOff className="mt-0.5 size-3.5 shrink-0" strokeWidth={2.5} aria-hidden />
-            {t(pending.prefs.mute ? 'saveNoticeCoverMute' : 'saveNoticeCover')}
+            {pending.mode === 'title'
+              ? t(pending.prefs.mute ? 'saveNoticeKeywordCoverMute' : 'saveNoticeKeywordCover')
+              : t(pending.prefs.mute ? 'saveNoticeCoverMute' : 'saveNoticeCover')}
           </p>
         )}
         <p className="text-muted-foreground text-xs leading-relaxed">{t('saveNoticeEffects')}</p>

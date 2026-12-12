@@ -12,6 +12,15 @@ import {
   type MatchMode,
   type Rule
 } from './rules.ts'
+import {
+  keywordsCovering,
+  normalizeKeywords,
+  normalizeTitleText,
+  codePointLength,
+  KEYWORD_MIN_LENGTH,
+  setKeywordsPaused,
+  type KeywordRule
+} from './keywords.ts'
 import {isTrayKey, type TrayKey} from './crypto/tray.ts'
 import {hostOf, isNormalizedHost, normalizeHost} from './url.ts'
 
@@ -42,7 +51,8 @@ export interface VaultSettings {
  * 1 — initial; 2 — entries gain `extraHosts`; 3 — entries lose `note` and
  * `tags`; 4 — entries gain an optional `icon`; 5 — entries are split into
  * `rules` (what is protected) and `bookmarks` (what is saved), and the vault
- * gains its own `history` and the tray key. Optional fields whose loss on an
+ * gains its own `history` and the tray key; 6 — the vault gains `keywords`
+ * (title keyword rules). Optional fields whose loss on an
  * older build only costs a preference (`skipSaveNotice`, `skipSaveCheck`,
  * `skipCoverNotice`) were added without a bump (see
  * packages/core/.claude/rules/storage/versioning.md), and so was an entry's
@@ -50,8 +60,10 @@ export interface VaultSettings {
  * without a bump too, and `migrateVaultData` drops it from older payloads.
  */
 export interface VaultData {
-  version: 5
+  version: 6
   rules: Rule[]
+  /** Title keyword rules (see `keywords.ts`), normalized by `normalizeKeywords`. */
+  keywords: KeywordRule[]
   bookmarks: Bookmark[]
   /** Newest first, pruned to `HISTORY_MAX_AGE_MS` / `HISTORY_MAX_ITEMS`. */
   history: HistoryItem[]
@@ -72,10 +84,10 @@ export interface VaultData {
   trayMerged?: string[]
 }
 
-export const VAULT_DATA_VERSION = 5
+export const VAULT_DATA_VERSION = 6
 
 export function emptyVaultData(): VaultData {
-  return {version: VAULT_DATA_VERSION, rules: [], bookmarks: [], history: [], settings: {}}
+  return {version: VAULT_DATA_VERSION, rules: [], keywords: [], bookmarks: [], history: [], settings: {}}
 }
 
 export function updateSettings(data: VaultData, patch: Partial<VaultSettings>): VaultData {
@@ -91,13 +103,18 @@ export function addRule(data: VaultData, rule: Rule): VaultData {
 /**
  * What deleting rule `key` takes with it: the bookmarks and history items it
  * covers that no other rule does (they would be left protected by nothing).
+ * A keyword rule matching a history item's title keeps it; bookmarks only
+ * count URL rules.
  */
 export function removeRuleImpact(data: VaultData, key: string): {bookmarks: Bookmark[]; history: HistoryItem[]} {
   const rule = data.rules.find((r) => ruleKey(r) === key)
   if (!rule) return {bookmarks: [], history: []}
   const rest = data.rules.filter((r) => r !== rule)
   const orphaned = (url: string) => ruleCoversUrl(rule, url) && !rest.some((r) => ruleCoversUrl(r, url))
-  return {bookmarks: data.bookmarks.filter((b) => orphaned(b.url)), history: data.history.filter((h) => orphaned(h.url))}
+  return {
+    bookmarks: data.bookmarks.filter((b) => orphaned(b.url)),
+    history: data.history.filter((h) => orphaned(h.url) && keywordsCovering(data.keywords, h.title).length === 0)
+  }
 }
 
 /** Deletes rule `key` together with what `removeRuleImpact` lists. */
@@ -120,6 +137,49 @@ export function setRulePaused(data: VaultData, key: string, paused: boolean): Va
 /** Pauses or resumes every rule covering `url` (the pause button on a bookmark). */
 export function setPausedFor(data: VaultData, url: string, paused: boolean): VaultData {
   return {...data, rules: setRulesPausedFor(data.rules, url, paused)}
+}
+
+// --- keyword rules -------------------------------------------------------
+
+export function addKeyword(data: VaultData, rule: KeywordRule): VaultData {
+  return {...data, keywords: normalizeKeywords([rule, ...data.keywords])}
+}
+
+/**
+ * What deleting keyword rule `keyword` takes with it: the history items whose
+ * title it matches that no other rule (URL or keyword) covers.
+ */
+export function removeKeywordImpact(data: VaultData, keyword: string): {history: HistoryItem[]} {
+  const rule = data.keywords.find((k) => k.keyword === keyword)
+  if (!rule) return {history: []}
+  const rest = data.keywords.filter((k) => k !== rule)
+  return {
+    history: data.history.filter(
+      (h) =>
+        keywordsCovering([rule], h.title).length > 0 &&
+        keywordsCovering(rest, h.title).length === 0 &&
+        rulesCovering(data.rules, h.url).length === 0
+    )
+  }
+}
+
+/** Deletes keyword rule `keyword` together with what `removeKeywordImpact` lists. */
+export function removeKeyword(data: VaultData, keyword: string): VaultData {
+  const history = new Set(removeKeywordImpact(data, keyword).history)
+  return {
+    ...data,
+    keywords: data.keywords.filter((k) => k.keyword !== keyword),
+    history: data.history.filter((h) => !history.has(h))
+  }
+}
+
+export function setKeywordPaused(data: VaultData, keyword: string, paused: boolean): VaultData {
+  return {...data, keywords: setKeywordsPaused(data.keywords, keyword, paused)}
+}
+
+/** Is a visit to `url` titled `title` covered by any rule (paused or not), URL or keyword? */
+export function visitCovered(data: VaultData, url: string, title: string): boolean {
+  return rulesCovering(data.rules, url).length > 0 || keywordsCovering(data.keywords, title).length > 0
 }
 
 /** Is `url` protected by an active rule? */
@@ -175,14 +235,14 @@ export interface TrayVisit {
 /**
  * Merges the records opened from the tray into the history (see `addVisits`)
  * and remembers their ids in `trayMerged`, leaving out the ones an earlier
- * unlock already merged and the ones no rule covers any more (a record
+ * unlock already merged and the ones no rule (URL or title keyword) covers any more (a record
  * sealed after the last unlock read the tray, for a rule deleted since).
  * `records` is every record in the tray that opened. Null when nothing
  * changes.
  */
 export function mergeTrayRecords(data: VaultData, records: readonly TrayVisit[], now: number): VaultData | null {
   const merged = new Set(data.trayMerged ?? [])
-  const fresh = records.filter((r) => !merged.has(r.id) && rulesCovering(data.rules, r.visit.url).length > 0)
+  const fresh = records.filter((r) => !merged.has(r.id) && visitCovered(data, r.visit.url, r.visit.title))
   if (fresh.length > 0) {
     return {...addVisits(data, fresh.map((r) => r.visit), now), trayMerged: records.map((r) => r.id)}
   }
@@ -356,6 +416,16 @@ function parseRule(value: unknown): Rule {
   throw new CoreError('invalid-data', 'bad rule')
 }
 
+function parseKeyword(value: unknown): KeywordRule {
+  if (!isRecord(value) || !isString(value.keyword) || !isFiniteNumber(value.createdAt)) {
+    throw new CoreError('invalid-data', 'bad keyword')
+  }
+  // Normalized again (a no-op for what this build wrote); one too short can't be told apart from damage.
+  const keyword = normalizeTitleText(value.keyword).trim()
+  if (codePointLength(keyword) < KEYWORD_MIN_LENGTH) throw new CoreError('invalid-data', 'bad keyword')
+  return {keyword, createdAt: value.createdAt, ...pausedFlag(value)}
+}
+
 function parseBookmark(value: unknown): Bookmark {
   if (
     !isRecord(value) ||
@@ -402,10 +472,12 @@ function parseList<T>(value: unknown, parse: (item: unknown) => T): T[] {
 export function migrateVaultData(raw: unknown): VaultData {
   if (!isRecord(raw)) throw new CoreError('invalid-data', 'payload is not an object')
   let data: VaultData
-  if (raw.version === VAULT_DATA_VERSION) {
+  if (raw.version === VAULT_DATA_VERSION || raw.version === 5) {
+    // v5 → v6: the vault gains `keywords` (none yet).
     data = {
       version: VAULT_DATA_VERSION,
       rules: normalizeRules(parseList(raw.rules, parseRule)),
+      keywords: raw.version === 5 ? [] : normalizeKeywords(parseList(raw.keywords, parseKeyword)),
       bookmarks: parseList(raw.bookmarks, parseBookmark),
       history: parseList(raw.history, parseHistoryItem),
       settings: {}
@@ -414,7 +486,7 @@ export function migrateVaultData(raw: unknown): VaultData {
     // Malformed: dropped. At worst the next unlock merges a record twice.
     if (isStringArray(raw.trayMerged)) data.trayMerged = [...raw.trayMerged]
   } else {
-    data = {version: VAULT_DATA_VERSION, ...splitEntries(legacyEntries(raw)), history: [], settings: {}}
+    data = {version: VAULT_DATA_VERSION, ...splitEntries(legacyEntries(raw)), keywords: [], history: [], settings: {}}
   }
   const settings = isRecord(raw.settings) ? raw.settings : {}
   // Only known settings are copied, so the retired `openMode` is dropped.

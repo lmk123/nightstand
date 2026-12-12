@@ -10,10 +10,11 @@ import {
 import fixture from './fixtures/v1.json' with {type: 'json'}
 
 // The v1 payload as the current build reads it: each entry became a
-// bookmark and a rule (v5), `note` and `tags` were dropped (v3), and the
-// retired `openMode` setting is dropped.
+// bookmark and a rule (v5), the vault gained `keywords` (v6), `note` and
+// `tags` were dropped (v3), and the retired `openMode` setting is dropped.
 const expected = {
-  version: 5,
+  version: 6,
+  keywords: [],
   rules: [
     {mode: 'site', host: 'example.com', createdAt: 1700000000000},
     {mode: 'exact', url: 'https://example.org/page?q=1', createdAt: 1700000100000}
