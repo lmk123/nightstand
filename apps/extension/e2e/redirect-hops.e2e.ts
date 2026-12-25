@@ -10,9 +10,9 @@ import {cleanupTemp, tempDir} from './support/temp'
 // Chrome keeps the hops of a redirect chain (the http→https upgrade of a
 // typed domain, the https attempt before an http fallback) as visits without
 // the chain-end flag. `history.search` never returns them, but the address
-// bar keeps suggesting their URLs — a typed `example.cc` came back after
-// "0 pages" were deleted. Only the History database shows what is left, so
-// this file seeds it and reads it with the sqlite3 CLI while Chrome is closed.
+// bar keeps suggesting their URLs. Only the History database shows what is
+// left, so this file seeds it and reads it with the sqlite3 CLI while Chrome
+// is closed.
 
 function hasSqlite(): boolean {
   try {

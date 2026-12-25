@@ -1,7 +1,7 @@
 import {defineConfig} from 'vitest/config'
 
 // Renders the Chrome Web Store images (screenshots, promo tiles, store icon)
-// from the real build into dist/store. Run `pnpm store-assets` (it builds
+// from the real build into dist/store. Run `pnpm run store` (it builds
 // first). Not a test: it lives under vitest only to reuse the e2e helpers.
 export default defineConfig({
   test: {
